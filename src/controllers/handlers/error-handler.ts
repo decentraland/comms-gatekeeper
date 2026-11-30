@@ -21,6 +21,11 @@ import {
   NotSceneAdminError,
   ExpiredStreamAccessError
 } from '../../logic/cast/errors'
+import {
+  SceneHostNotAllowedError,
+  SceneRoomEventsDisabledError,
+  TooManySceneRoomStreamsError
+} from '../../logic/scene-room-events/errors'
 
 export async function errorHandler(
   ctx: IHttpServerComponent.DefaultContext<GlobalContext>,
@@ -31,6 +36,18 @@ export async function errorHandler(
   } catch (error: any) {
     if (error instanceof StreamRenewalConflictError) {
       return { status: 409, body: { error: error.message } }
+    }
+
+    if (error instanceof SceneRoomEventsDisabledError) {
+      return { status: 404, body: { error: error.message } }
+    }
+
+    if (error instanceof SceneHostNotAllowedError) {
+      return { status: 403, body: { error: error.message } }
+    }
+
+    if (error instanceof TooManySceneRoomStreamsError) {
+      return { status: 429, body: { error: error.message } }
     }
 
     if (error instanceof InvalidRequestError) {

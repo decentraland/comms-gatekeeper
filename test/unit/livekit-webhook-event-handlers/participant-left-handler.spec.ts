@@ -13,6 +13,8 @@ import { AnalyticsEvent } from '../../../src/types/analytics'
 import { ILivekitComponent, RoomMetadata } from '../../../src/types/livekit.type'
 import { createPublisherMockedComponent } from '../../mocks/publisher-mock'
 import { createLivekitMockedComponent } from '../../mocks/livekit-mock'
+import { ISceneRoomEventsComponent } from '../../../src/logic/scene-room-events/types'
+import { createSceneRoomEventsMockedComponent } from '../../mocks/scene-room-events-mock'
 
 describe('Participant Left Handler', () => {
   let handler: ReturnType<typeof createParticipantLeftHandler>
@@ -25,6 +27,7 @@ describe('Participant Left Handler', () => {
   let fireEventMock: jest.MockedFunction<IAnalyticsComponent['fireEvent']>
   let livekit: jest.Mocked<ILivekitComponent>
   let publisher: jest.Mocked<IPublisherComponent>
+  let sceneRoomEvents: jest.Mocked<ISceneRoomEventsComponent>
 
   beforeEach(() => {
     handleParticipantLeftMock = jest.fn()
@@ -48,13 +51,15 @@ describe('Participant Left Handler', () => {
     })
 
     logs = createLoggerMockedComponent()
+    sceneRoomEvents = createSceneRoomEventsMockedComponent()
 
     handler = createParticipantLeftHandler({
       voice,
       analytics,
       logs,
       livekit,
-      publisher
+      publisher,
+      sceneRoomEvents
     })
   })
 
@@ -87,6 +92,23 @@ describe('Participant Left Handler', () => {
         }
       } as WebhookEvent
       getRoomMetadataFromRoomNameMock.mockReturnValueOnce(roomMetadata)
+    })
+
+    describe('and the scene room events relay receives the change', () => {
+      beforeEach(() => {
+        webhookEvent.createdAt = BigInt(1_795_541_193)
+      })
+
+      it('should hand it the raw participant change', async () => {
+        await handler.handle(webhookEvent)
+
+        expect(sceneRoomEvents.handleParticipantChange).toHaveBeenCalledWith({
+          kind: 'left',
+          room: roomName,
+          identity: userAddress,
+          at: 1_795_541_193_000
+        })
+      })
     })
 
     describe('and room and participant data are valid', () => {

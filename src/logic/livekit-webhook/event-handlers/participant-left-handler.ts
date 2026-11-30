@@ -6,7 +6,7 @@ import { AnalyticsEvent } from '../../../types/analytics'
 import { getWebhookTimestamp, isRoomEventValid, isVoiceChatRoom } from './utils'
 
 export function createParticipantLeftHandler(
-  components: Pick<AppComponents, 'voice' | 'analytics' | 'logs' | 'livekit' | 'publisher'>
+  components: Pick<AppComponents, 'voice' | 'analytics' | 'logs' | 'livekit' | 'publisher' | 'sceneRoomEvents'>
 ): ILivekitWebhookEventHandler {
   const logger = components.logs.getLogger('participant-left-handler')
 
@@ -19,6 +19,15 @@ export function createParticipantLeftHandler(
       }
 
       const { room, participant } = webhookEvent
+      const timestamp = getWebhookTimestamp(webhookEvent)
+
+      components.sceneRoomEvents.handleParticipantChange({
+        kind: 'left',
+        room: room.name,
+        identity: participant.identity,
+        at: timestamp
+      })
+
       const { sceneId, worldName, realmName, communityId, voiceChatId, islandName, roomType } =
         components.livekit.getRoomMetadataFromRoomName(room.name)
 
@@ -38,7 +47,6 @@ export function createParticipantLeftHandler(
 
       const userAddress = participant.identity.toLowerCase().slice(0, 42)
 
-      const timestamp = getWebhookTimestamp(webhookEvent)
       const sessionId = participant.sid
       const event: UserLeftRoomEvent = {
         type: Events.Type.COMMS,

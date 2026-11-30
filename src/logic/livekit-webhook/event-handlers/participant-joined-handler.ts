@@ -6,9 +6,12 @@ import { Events, RoomType, UserJoinedRoomEvent } from '@dcl/schemas'
 import { getWebhookTimestamp, isRoomEventValid, isVoiceChatRoom } from './utils'
 
 export function createParticipantJoinedHandler(
-  components: Pick<AppComponents, 'voice' | 'analytics' | 'logs' | 'livekit' | 'publisher' | 'roomMetadataSync'>
+  components: Pick<
+    AppComponents,
+    'voice' | 'analytics' | 'logs' | 'livekit' | 'publisher' | 'roomMetadataSync' | 'sceneRoomEvents'
+  >
 ): ILivekitWebhookEventHandler {
-  const { livekit, logs, publisher, analytics, voice, roomMetadataSync } = components
+  const { livekit, logs, publisher, analytics, voice, roomMetadataSync, sceneRoomEvents } = components
   const logger = logs.getLogger('participant-joined-handler')
 
   async function publishUserJoinedRoomEvent(
@@ -85,11 +88,19 @@ export function createParticipantJoinedHandler(
         return
       }
       const { room, participant } = webhookEvent
+      const timestamp = getWebhookTimestamp(webhookEvent)
+
+      sceneRoomEvents.handleParticipantChange({
+        kind: 'joined',
+        room: room.name,
+        identity: participant.identity,
+        at: timestamp
+      })
 
       const address = participant.identity.toLowerCase().slice(0, 42)
 
       await Promise.all([
-        publishUserJoinedRoomEvent(room, address, getWebhookTimestamp(webhookEvent), participant.sid),
+        publishUserJoinedRoomEvent(room, address, timestamp, participant.sid),
         roomMetadataSync.updateRoomMetadataForRoom(room),
         analytics.fireEvent(AnalyticsEvent.PARTICIPANT_JOINED_ROOM, {
           room: room.name,

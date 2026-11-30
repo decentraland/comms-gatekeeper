@@ -47,6 +47,7 @@ import { getAllActiveCommunityVoiceChatsHandler } from './handlers/get-all-activ
 import { commsServerSceneHandler } from './handlers/comms-server-scene-handler'
 import { worldBanCheckHandler } from './handlers/world-ban-check-handler'
 import { getSceneParticipantsHandler } from './handlers/scene-participants-handler'
+import { sceneRoomEventsHandler } from './handlers/scene-room-events-handler'
 import {
   streamerTokenHandler,
   watcherTokenHandler,
@@ -177,6 +178,14 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
 
   // Livekit webhook routes
   router.post('/livekit-webhook', livekitWebhookHandler)
+
+  // Scene room joins and leaves for the dcl-one scene host; the handler admits only its address.
+  const authSceneHost = authVerificationMiddleware({
+    fetcher: components.fetch,
+    optional: false,
+    metadataValidator: rejectIfSigner('decentraland-kernel-scene')
+  })
+  router.get('/v1/scene-room-events', authSceneHost, sceneRoomEventsHandler)
 
   // Private messages routes
   router.get('/private-messages/token', authExplorer, getPrivateMessagesTokenHandler)

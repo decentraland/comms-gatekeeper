@@ -43,6 +43,8 @@ import { IKeyedQueueComponent } from './adapters/keyed-queue'
 import { IBanRegistryComponent } from './adapters/ban-registry'
 import { IAccessGateComponent } from './logic/access-gate'
 import { IClusterSubscriberComponent } from './logic/cluster-subscriber/types'
+import { ISceneRunnerComponent } from './logic/scene-runner/types'
+import { ISceneRoomEventsComponent } from './logic/scene-room-events/types'
 
 export type GlobalContext = {
   components: BaseComponents
@@ -106,6 +108,12 @@ export type BaseComponents = {
   /** Serializes the cluster subscriber's work per wallet, cluster changes and connects alike. */
   clusterWalletQueue: IKeyedQueueComponent
   clusterSubscriber: IClusterSubscriberComponent
+  /** Scene runner verdicts per deployment hash; no expiry, a hash's verdict never changes. */
+  sceneRunnerCache: ICacheStorageComponent
+  sceneRunner: ISceneRunnerComponent
+  /** Orders the scene room event relay per room. */
+  sceneRoomEventsQueue: IKeyedQueueComponent
+  sceneRoomEvents: ISceneRoomEventsComponent
 }
 
 export type AppComponents = BaseComponents & {

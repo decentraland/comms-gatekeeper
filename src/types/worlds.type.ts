@@ -13,6 +13,8 @@ export type WorldScene = {
 // Metadata structure returned by the worlds content server /contents/:entityId endpoint
 export type WorldSceneEntityMetadata = {
   worldConfiguration?: { name?: string; dclName?: string }
+  authoritativeMultiplayer?: unknown
+  multiplayerServerRunner?: unknown
   scene: {
     base: string
     parcels: string[]

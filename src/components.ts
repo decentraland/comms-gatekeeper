@@ -63,6 +63,8 @@ import { createKeyedQueueComponent } from './adapters/keyed-queue'
 import { createBanRegistryComponent, withBanRegistry } from './adapters/ban-registry'
 import { createAccessGateComponent } from './logic/access-gate'
 import { createClusterSubscriberComponent } from './logic/cluster-subscriber'
+import { createSceneRunnerComponent, getSceneRunnerCacheMax } from './logic/scene-runner'
+import { createSceneRoomEventsComponent } from './logic/scene-room-events'
 
 // Initialize all the components of the app
 export async function initComponents(isProduction: boolean = true): Promise<AppComponents> {
@@ -262,6 +264,18 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
     logs
   })
 
+  const sceneRunnerCache = createInMemoryCacheComponent({ max: await getSceneRunnerCacheMax(config), ttl: 0 })
+  const sceneRunner = await createSceneRunnerComponent({ config, contentClient, worlds, logs, sceneRunnerCache })
+  const sceneRoomEventsQueue = await createKeyedQueueComponent({ config, logs })
+  const sceneRoomEvents = await createSceneRoomEventsComponent({
+    config,
+    logs,
+    metrics,
+    livekit,
+    sceneRunner,
+    sceneRoomEventsQueue
+  })
+
   // LiveKit webhook event handlers
   const ingressStartedHandler = createIngressStartedHandler({
     sceneStreamAccessManager
@@ -275,14 +289,16 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
     logs,
     livekit,
     publisher,
-    roomMetadataSync
+    roomMetadataSync,
+    sceneRoomEvents
   })
   const participantLeftHandler = createParticipantLeftHandler({
     voice,
     analytics,
     logs,
     livekit,
-    publisher
+    publisher,
+    sceneRoomEvents
   })
   const roomStartedHandler = createRoomStartedHandler({
     roomMetadataSync,
@@ -361,6 +377,10 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
     banRegistry,
     accessGate,
     clusterWalletQueue,
-    clusterSubscriber
+    clusterSubscriber,
+    sceneRunnerCache,
+    sceneRunner,
+    sceneRoomEventsQueue,
+    sceneRoomEvents
   }
 }

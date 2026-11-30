@@ -89,6 +89,7 @@ Both paths enforce bans synchronously in this service, before a token is issued.
 - **Streaming** (`/scene-stream-access`): RTMP URL and key lifecycle for content creators
 - **Voice chat** (`/private-voice-chat`, `/community-voice-chat`): session creation, speaker management, request-to-speak
 - **Webhooks** (`/livekit-webhook`): receive LiveKit server events (room created/destroyed, participant joined/left)
+- **Scene room events** (`/v1/scene-room-events`): Server-Sent Events stream of joins and leaves for the dcl-one scene host (see below)
 
 **Authentication Notes:**
 
@@ -96,6 +97,16 @@ Both paths enforce bans synchronously in this service, before a token is issued.
 - Scene-based requests require scene metadata (sceneId, parcel, realmName) in identity headers
 - Explorer-based requests use different identity header format
 - Service-to-service communication uses Bearer tokens
+
+## Scene room events for the dcl-one scene host
+
+A scene opts into the dcl-one scene host with a root scene.json field `"multiplayerServerRunner": "dcl-one"` next to `"authoritativeMultiplayer": true`. The rule is exact: truthy `authoritativeMultiplayer` and `multiplayerServerRunner === 'dcl-one'` (no trimming or case folding). `logic/scene-runner` resolves it per deployment hash (catalyst for Genesis City, the worlds content server for worlds) and caches each verdict with no expiry, bounded by `SCENE_RUNNER_CACHE_MAX`; a failed or not-found lookup is not cached.
+
+`GET /v1/scene-room-events` streams `text/event-stream` to the host. Auth is signed fetch and only `DCL_ONE_SCENE_HOST_ADDRESS` is admitted (unset: 404; other signer: 403; more than `SCENE_ROOM_EVENTS_MAX_STREAMS` open: 429). The stream sends `event: ready` once subscribed, a `: ping` comment every `SCENE_ROOM_EVENTS_PING_INTERVAL_MS`, and one message per change with an `id:` (monotonic per process) and `data: {"kind":"joined"|"left","room","realmName","sceneId","isWorld","identity","at"}` (`at` in epoch milliseconds, `realmName` is the world name for world rooms). The signature covers the handshake only, so each stream ends between 80% and 100% of `SCENE_ROOM_EVENTS_MAX_LIFETIME_MS` and the host reconnects. A reader that falls `SCENE_ROOM_EVENTS_MAX_QUEUE_BYTES` behind is disconnected; all streams end when the service stops.
+
+Events come from the `participant_joined`/`participant_left` webhook handlers, handed off without awaiting so they never delay or fail the webhook reply. Only wallet identities (`0x` + 40 hex, so never `authoritative-server`) in Genesis City scene rooms and world scene rooms of non-preview realms are relayed, ordered per room. A failed runner lookup drops the event (`dcl_gatekeeper_scene_room_events_dropped_total`); the host recovers by resyncing.
+
+Single-replica caveat: events are relayed in-process. With several replicas a client only sees the webhooks that reach the replica it is connected to, and must resync from room state.
 
 ## Pulse-owned island-room takeover recovery
 

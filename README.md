@@ -30,6 +30,7 @@ This server interacts with LiveKit for voice communication, PostgreSQL for scene
 - **Scene Banning System**: Enables scene admins to ban users from specific scenes
 - **Request-to-Speak**: Implements moderated voice chat with speaker management
 - **Privacy Controls**: Manages user privacy settings and access control
+- **Scene Room Events**: Streams joins and leaves in the rooms of scenes run by the dcl-one scene host (`GET /v1/scene-room-events`)
 
 ## Dependencies
 
@@ -52,6 +53,7 @@ The API supports three authentication methods:
 - **Signed Fetch (Scene)**: Used for scene-based requests from `decentraland-kernel-scene`
 - **Signed Fetch (Explorer)**: Used for explorer-based requests from `dcl:explorer`
 - **Bearer Token**: Used for service-to-service communication
+- **Signed Fetch (scene host)**: `GET /v1/scene-room-events` admits only the address in `DCL_ONE_SCENE_HOST_ADDRESS`
 
 Most endpoints require Signed Fetch authentication with a complete identity header chain including scene metadata (sceneId, parcel, realmName).
 

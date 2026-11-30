@@ -131,6 +131,13 @@ components:
         - x-identity-timestamp: Request timestamp
         - x-identity-metadata: Request metadata
         Used for authentication from dcl:explorer.
+    SignedFetchSceneHost:
+      type: apiKey
+      in: header
+      name: x-identity
+      description: |
+        Signed Fetch authentication by the dcl-one scene host. The signer must be the address
+        configured in DCL_ONE_SCENE_HOST_ADDRESS; any signer metadata except decentraland-kernel-scene.
     BearerAuth:
       type: http
       scheme: bearer
@@ -1198,6 +1205,76 @@ paths:
                 $ref: './schemas.yaml#/components/schemas/ErrorResponse'
       tags:
         - Webhooks
+
+  # dcl-one scene host endpoints
+  /v1/scene-room-events:
+    get:
+      operationId: getSceneRoomEvents
+      summary: Stream scene room joins and leaves to the dcl-one scene host
+      description: |
+        Server-Sent Events stream of wallet joins and leaves in Genesis City scene rooms and world
+        scene rooms whose deployment declares `authoritativeMultiplayer` (truthy) and
+        `multiplayerServerRunner: "dcl-one"`.
+
+        The stream starts with `event: ready` (data `{}`) once the subscription is live, sends a
+        `: ping` comment every SCENE_ROOM_EVENTS_PING_INTERVAL_MS (15 s by default), and one message
+        per change with a per-process monotonic `id:` and, as `data:`, a JSON object
+        `{"kind": "joined" | "left", "room", "realmName", "sceneId", "isWorld", "identity", "at"}`:
+        `realmName` is the world name for world rooms, `identity` the lowercase wallet and `at` the
+        change time in epoch milliseconds.
+        The signature covers the handshake only: the stream ends after a jittered maximum lifetime
+        (8 to 10 minutes by default) and the client reconnects with a fresh signature. A client that
+        falls behind is disconnected. Events are relayed in-process: with several replicas a client
+        only sees the events of the replica it is connected to and must resync from room state.
+      security:
+        - SignedFetchSceneHost: []
+      responses:
+        '200':
+          description: The event stream
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                joined:
+                  value: |
+                    event: ready
+                    data: {}
+
+                    id: 1
+                    data: {"kind":"joined","room":"scene-room-main:bafkrei...","realmName":"main","sceneId":"bafkrei...","isWorld":false,"identity":"0x0000000000000000000000000000000000000001","at":1764460800000}
+        '400':
+          description: Missing or invalid signed fetch headers, or a scene signer
+          content:
+            application/json:
+              schema:
+                $ref: './schemas.yaml#/components/schemas/ErrorResponse'
+        '403':
+          description: The signer is not the configured scene host
+          content:
+            application/json:
+              schema:
+                $ref: './schemas.yaml#/components/schemas/ErrorResponse'
+        '404':
+          description: No scene host is configured, so the stream is disabled
+          content:
+            application/json:
+              schema:
+                $ref: './schemas.yaml#/components/schemas/ErrorResponse'
+        '429':
+          description: The scene host already holds the maximum number of open streams
+          content:
+            application/json:
+              schema:
+                $ref: './schemas.yaml#/components/schemas/ErrorResponse'
+        '503':
+          description: The service is shutting down
+          content:
+            application/json:
+              schema:
+                $ref: './schemas.yaml#/components/schemas/ErrorResponse'
+      tags:
+        - Scene Host
 
   # Private Messages endpoints
   /private-messages/token:

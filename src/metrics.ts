@@ -18,6 +18,14 @@ export const metricDeclarations = {
     help: 'Displaced-room removals that returned room-not-found and require room creation before confirmed revocation',
     type: IMetricsComponent.CounterType
   },
+  dcl_gatekeeper_scene_room_event_streams: {
+    help: 'Scene room event streams open to the dcl-one scene host',
+    type: IMetricsComponent.GaugeType
+  },
+  dcl_gatekeeper_scene_room_events_dropped_total: {
+    help: 'Scene room events dropped because the scene runner lookup failed',
+    type: IMetricsComponent.CounterType
+  },
   dcl_gatekeeper_nats_connected: {
     help: '1 when the NATS connection is established, 0 otherwise',
     type: IMetricsComponent.GaugeType

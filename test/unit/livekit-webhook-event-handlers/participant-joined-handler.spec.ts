@@ -12,6 +12,8 @@ import { AnalyticsEvent } from '../../../src/types/analytics'
 import { createPublisherMockedComponent } from '../../mocks/publisher-mock'
 import { ILivekitComponent } from '../../../src/types/livekit.type'
 import { createLivekitMockedComponent } from '../../mocks/livekit-mock'
+import { ISceneRoomEventsComponent } from '../../../src/logic/scene-room-events/types'
+import { createSceneRoomEventsMockedComponent } from '../../mocks/scene-room-events-mock'
 import { IRoomMetadataSyncComponent } from '../../../src/logic/room-metadata-sync/types'
 import { createRoomMetadataSyncMockedComponent } from '../../mocks/room-metadata-sync-mock'
 
@@ -26,6 +28,7 @@ describe('Participant Joined Handler', () => {
   let getRoomMetadataFromRoomNameMock: jest.MockedFunction<ILivekitComponent['getRoomMetadataFromRoomName']>
   let updateRoomMetadataForRoomMock: jest.MockedFunction<IRoomMetadataSyncComponent['updateRoomMetadataForRoom']>
   let publisher: jest.Mocked<IPublisherComponent>
+  let sceneRoomEvents: jest.Mocked<ISceneRoomEventsComponent>
   let livekit: jest.Mocked<ILivekitComponent>
   let roomMetadataSync: jest.Mocked<IRoomMetadataSyncComponent>
 
@@ -57,6 +60,7 @@ describe('Participant Joined Handler', () => {
     })
 
     logs = createLoggerMockedComponent()
+    sceneRoomEvents = createSceneRoomEventsMockedComponent()
 
     handler = createParticipantJoinedHandler({
       voice,
@@ -64,7 +68,8 @@ describe('Participant Joined Handler', () => {
       logs,
       livekit,
       publisher,
-      roomMetadataSync
+      roomMetadataSync,
+      sceneRoomEvents
     })
   })
 
@@ -86,6 +91,24 @@ describe('Participant Joined Handler', () => {
           sid: 'PA_joined_session'
         }
       } as unknown as WebhookEvent
+    })
+
+    describe('and the scene room events relay receives the change', () => {
+      beforeEach(() => {
+        webhookEvent.createdAt = BigInt(1_795_541_193)
+        getRoomMetadataFromRoomNameMock.mockReturnValue({ roomType: RoomType.VOICE_CHAT })
+      })
+
+      it('should hand it the raw participant change', async () => {
+        await handler.handle(webhookEvent)
+
+        expect(sceneRoomEvents.handleParticipantChange).toHaveBeenCalledWith({
+          kind: 'joined',
+          room: roomName,
+          identity: userAddress,
+          at: 1_795_541_193_000
+        })
+      })
     })
 
     describe('and room is a voice chat room', () => {
