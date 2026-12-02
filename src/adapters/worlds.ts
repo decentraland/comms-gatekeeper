@@ -13,7 +13,7 @@ import {
   WorldSceneEntityMetadata
 } from '../types/worlds.type'
 import { getErrorMessage } from '../logic/errors'
-import { InvalidRequestError, ServiceUnavailableError } from '../types/errors'
+import { InvalidRequestError, ServiceUnavailableError, StaleSceneDeploymentError } from '../types/errors'
 
 export async function createWorldsComponent(
   components: Pick<AppComponents, 'config' | 'cachedFetch' | 'fetch' | 'logs'>
@@ -82,17 +82,21 @@ export async function createWorldsComponent(
     return response
   }
 
+  async function fetchWorldScenesAtParcel(worldName: string, pointer: string) {
+    return fetchWorldJson<{ scenes: (WorldScene & { entity?: { timestamp?: number } })[] }>(
+      `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/scenes`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coordinates: [pointer] })
+      }
+    )
+  }
+
   async function fetchWorldSceneByPointer(worldName: string, pointer: string): Promise<WorldScene | undefined> {
     return scenesCache.fetch(JSON.stringify(['pointer', worldName.toLowerCase(), pointer]), {
       context: async () => {
-        const result = await fetchWorldJson<{ scenes: WorldScene[] }>(
-          `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/scenes`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ coordinates: [pointer] })
-          }
-        )
+        const result = await fetchWorldScenesAtParcel(worldName, pointer)
         return result?.scenes?.find((scene) => scene.parcels?.includes(pointer))
       }
     })
@@ -150,6 +154,50 @@ export async function createWorldsComponent(
     }
     if (options?.skipCache) return lookup()
     return scenesCache.fetch(JSON.stringify(['entity', world, id]), { context: lookup })
+  }
+
+  /**
+   * A fresh exact index miss may be a new deployment being indexed. Only retire a server
+   * when its immutable entity and the active occupant of its base parcel establish ordering.
+   */
+  async function requireActiveServerScene(worldName: string, entityId: string): Promise<WorldScene> {
+    const active = await fetchWorldSceneByEntityId(worldName, entityId, { skipCache: true })
+    if (active) return active
+
+    const requested = await fetchWorldJson<{ timestamp?: number; metadata?: WorldSceneEntityMetadata }>(
+      `${worldContentUrl}/contents/${encodeURIComponent(entityId.toLowerCase())}`
+    )
+    const metadata = requested?.metadata
+    const declaredWorld = metadata?.worldConfiguration?.name ?? metadata?.worldConfiguration?.dclName
+    const timestamp = requested?.timestamp
+    if (
+      typeof declaredWorld === 'string' &&
+      declaredWorld.toLowerCase() === worldName.toLowerCase() &&
+      SceneParcels.validate(metadata?.scene) &&
+      typeof timestamp === 'number' &&
+      Number.isSafeInteger(timestamp) &&
+      timestamp > 0
+    ) {
+      const base = metadata.scene.base
+      const index = await fetchWorldScenesAtParcel(worldName, base)
+      const occupant = Array.isArray(index?.scenes) && index.scenes.length === 1 ? index.scenes[0] : undefined
+      const newerTimestamp = occupant?.entity?.timestamp
+      if (
+        typeof occupant?.worldName === 'string' &&
+        occupant.worldName.toLowerCase() === worldName.toLowerCase() &&
+        typeof occupant.entityId === 'string' &&
+        occupant.entityId.length > 0 &&
+        occupant.entityId.toLowerCase() !== entityId.toLowerCase() &&
+        Array.isArray(occupant.parcels) &&
+        occupant.parcels.includes(base) &&
+        typeof newerTimestamp === 'number' &&
+        Number.isSafeInteger(newerTimestamp) &&
+        newerTimestamp > timestamp
+      ) {
+        throw new StaleSceneDeploymentError()
+      }
+    }
+    throw new ServiceUnavailableError('Active world deployment cannot yet be verified')
   }
 
   async function hasWorldOwnerPermission(
@@ -391,6 +439,7 @@ export async function createWorldsComponent(
   }
 
   return {
+    requireActiveServerScene,
     resolveWorldSceneId,
     resolveWorldScene,
     [STOP_COMPONENT]: async () => {

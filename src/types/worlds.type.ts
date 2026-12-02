@@ -30,6 +30,8 @@ export type IWorldComponent = IBaseComponent & {
     parcel?: string,
     options?: { allowPreviousDeployment?: boolean }
   ): Promise<ResolvedWorldScene>
+  /** Performs fresh verification. Throws StaleSceneDeploymentError only for a confirmed newer deployment. */
+  requireActiveServerScene(worldName: string, entityId: string): Promise<WorldScene>
   /** Finds an active deployment in the specified world, including legacy entities without metadata. */
   fetchWorldSceneByEntityId(
     worldName: string,

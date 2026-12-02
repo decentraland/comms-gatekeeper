@@ -49,11 +49,7 @@ export async function commsServerSceneHandler(
     if (sceneId.toLowerCase().endsWith('.eth')) {
       throw new InvalidRequestError('Authoritative servers must identify a scene entity')
     }
-    const scene = await worlds.fetchWorldSceneByEntityId(realmName, sceneId, { skipCache: true })
-    if (!scene) {
-      logger.warn('Rejected inactive authoritative scene', { realmName, sceneId })
-      return { status: 409, body: { code: 'STALE_SCENE_DEPLOYMENT', message: 'Scene deployment is no longer active' } }
-    }
+    const scene = await worlds.requireActiveServerScene(realmName, sceneId)
     if (parcel && !scene.parcels.includes(parcel)) {
       throw new InvalidRequestError('Signed parcel does not belong to the active scene')
     }
