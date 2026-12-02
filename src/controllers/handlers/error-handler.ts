@@ -2,6 +2,7 @@ import { IHttpServerComponent } from '@dcl/core-commons'
 import { NotAuthorizedError } from '@dcl/http-commons'
 import { GlobalContext } from '../../types'
 import {
+  StaleSceneDeploymentError,
   StreamRenewalConflictError,
   InvalidRequestError,
   NotFoundError,
@@ -29,6 +30,10 @@ export async function errorHandler(
   try {
     return await next()
   } catch (error: any) {
+    if (error instanceof StaleSceneDeploymentError) {
+      return { status: 409, body: { code: 'STALE_SCENE_DEPLOYMENT', message: error.message } }
+    }
+
     if (error instanceof StreamRenewalConflictError) {
       return { status: 409, body: { error: error.message } }
     }

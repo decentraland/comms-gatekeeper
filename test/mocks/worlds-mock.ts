@@ -3,6 +3,7 @@ import { IWorldComponent } from '../../src/types/worlds.type'
 export const createWorldsMockedComponent = (
   overrides: Partial<jest.Mocked<IWorldComponent>> = {}
 ): jest.Mocked<IWorldComponent> => ({
+  requireActiveServerScene: jest.fn(),
   resolveWorldScene: jest.fn(),
   resolveWorldSceneId: jest.fn(),
   fetchWorldSceneByEntityId: jest.fn(),

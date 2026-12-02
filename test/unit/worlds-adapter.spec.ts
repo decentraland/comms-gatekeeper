@@ -1,4 +1,4 @@
-import { InvalidRequestError, ServiceUnavailableError } from '../../src/types/errors'
+import { InvalidRequestError, ServiceUnavailableError, StaleSceneDeploymentError } from '../../src/types/errors'
 import { ILoggerComponent } from '@well-known-components/interfaces'
 import { createWorldsComponent } from '../../src/adapters/worlds'
 import { cachedFetchComponent } from '../../src/adapters/fetch'
@@ -137,6 +137,140 @@ describe('worlds adapter', () => {
           `${worldContentUrl}/world/name.eth/scenes?entity_id=scene-id&limit=1`,
           expect.objectContaining({ signal: expect.any(AbortSignal) })
         )
+      })
+    })
+
+    describe('and an authoritative server checks again immediately after undeployment', () => {
+      beforeEach(() => {
+        mockFetch.fetch
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ scenes: [{ entityId: 'scene-id', parcels: ['1,2'] }] })
+          })
+          .mockResolvedValueOnce({ ok: true, json: async () => ({ scenes: [] }) })
+      })
+
+      it('should bypass the cached active deployment', async () => {
+        await worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')
+        await expect(
+          worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id', { skipCache: true })
+        ).resolves.toBeUndefined()
+      })
+    })
+
+    describe.each([
+      { ok: false, status: 404 },
+      { ok: true, json: async () => ({ scenes: [{ entityId: 'scene-id' }, { entityId: 'other' }] }) },
+      { ok: true, json: async () => ({}) },
+      { ok: true, json: async () => ({ scenes: [{ entityId: 'different', parcels: ['1,2'] }] }) }
+    ])('and the exact index lookup is inconclusive (%#)', (response) => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce(response)
+      })
+      it('should report a verification outage', async () => {
+        await expect(
+          worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id', { skipCache: true })
+        ).rejects.toThrow(ServiceUnavailableError)
+      })
+    })
+
+    describe('and a player lookup receives multiple index rows', () => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            scenes: [
+              { entityId: 'other', parcels: ['0,0'] },
+              { entityId: 'scene-id', parcels: ['1,2'] }
+            ]
+          })
+        })
+      })
+      it('should use the row matching the requested deployment', async () => {
+        await expect(worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')).resolves.toMatchObject({
+          baseParcel: '1,2'
+        })
+      })
+    })
+
+    describe('and a player lookup receives no scenes field', () => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      })
+      it('should return a lookup miss', async () => {
+        await expect(worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')).resolves.toBeUndefined()
+      })
+    })
+
+    describe('and a fresh exact lookup misses the requested entity', () => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ scenes: [] }) }).mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            timestamp: 200,
+            metadata: { worldConfiguration: { name: 'name.eth' }, scene: { base: '1,2', parcels: ['1,2'] } }
+          })
+        })
+      })
+
+      describe.each([
+        ['newer occupant', 201, '1,2', StaleSceneDeploymentError],
+        ['index still showing the older occupant', 199, '1,2', ServiceUnavailableError],
+        ['equal timestamps', 200, '1,2', ServiceUnavailableError],
+        ['unrelated parcel', 201, '5,6', ServiceUnavailableError]
+      ] as const)('and there is a %s', (_label, timestamp, parcel, expectedError) => {
+        beforeEach(() => {
+          mockFetch.fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              scenes: [
+                {
+                  worldName: 'name.eth',
+                  entityId: 'bafkreihxhz7kn2fkptfnvj2wmrzxmchhnq4r3ahnhlpy7r7ds4azr4z4zu',
+                  parcels: [parcel],
+                  entity: { timestamp }
+                }
+              ]
+            })
+          })
+        })
+        it('should classify the deployment using the original base parcel and entity timestamps', async () => {
+          await expect(worldsComponent.requireActiveServerScene('name.eth', 'requested')).rejects.toThrow(expectedError)
+          expect(mockFetch.fetch).toHaveBeenLastCalledWith(
+            `${worldContentUrl}/world/name.eth/scenes`,
+            expect.objectContaining({
+              method: 'POST',
+              body: JSON.stringify({ coordinates: ['1,2'] })
+            })
+          )
+        })
+      })
+
+      describe('and the index returns a malformed replacement ID', () => {
+        beforeEach(() => {
+          mockFetch.fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              scenes: [{ worldName: 'name.eth', entityId: 'invalid-id', parcels: ['1,2'], entity: { timestamp: 201 } }]
+            })
+          })
+        })
+        it('should keep the deployment retryable', async () => {
+          await expect(worldsComponent.requireActiveServerScene('name.eth', 'requested')).rejects.toThrow(
+            ServiceUnavailableError
+          )
+        })
+      })
+
+      describe('and the parcel index is empty', () => {
+        beforeEach(() => {
+          mockFetch.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ scenes: [] }) })
+        })
+        it('should keep the deployment retryable', async () => {
+          await expect(worldsComponent.requireActiveServerScene('name.eth', 'requested')).rejects.toThrow(
+            ServiceUnavailableError
+          )
+        })
       })
     })
 

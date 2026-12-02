@@ -1,3 +1,9 @@
+export class StaleSceneDeploymentError extends Error {
+  constructor() {
+    super('Scene deployment was superseded')
+  }
+}
+
 export class InvalidRequestError extends Error {
   constructor(message: string) {
     super(message)

@@ -1,7 +1,7 @@
 import { ScenePermissionOptions } from '../types/scene-manager.type'
 import { STOP_COMPONENT } from '@well-known-components/interfaces'
 import { LRUCache } from 'lru-cache'
-import { SceneParcels } from '@dcl/schemas'
+import { IPFSv2, SceneParcels } from '@dcl/schemas'
 import { AppComponents, NamesResponse } from '../types'
 import { ensureSlashAtTheEnd } from '../logic/utils'
 import {
@@ -13,7 +13,7 @@ import {
   WorldSceneEntityMetadata
 } from '../types/worlds.type'
 import { getErrorMessage } from '../logic/errors'
-import { InvalidRequestError, ServiceUnavailableError } from '../types/errors'
+import { InvalidRequestError, ServiceUnavailableError, StaleSceneDeploymentError } from '../types/errors'
 
 export async function createWorldsComponent(
   components: Pick<AppComponents, 'config' | 'cachedFetch' | 'fetch' | 'logs'>
@@ -48,12 +48,16 @@ export async function createWorldsComponent(
     allowStaleOnFetchRejection: false
   })
 
-  async function fetchWorldJson<T>(url: string, options: RequestInit = {}): Promise<T | undefined> {
+  async function fetchWorldJson<T>(
+    url: string,
+    options: RequestInit = {},
+    allowNotFound = true
+  ): Promise<T | undefined> {
     try {
       const response = await fetch.fetch(url, { ...options, signal: AbortSignal.timeout(requestTimeout) })
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined)
-        if (response.status === 404) return undefined
+        if (response.status === 404 && allowNotFound) return undefined
         if (response.status === 400) throw new InvalidRequestError('Invalid world scene request')
         throw new ServiceUnavailableError('World scene verification is temporarily unavailable')
       }
@@ -78,17 +82,21 @@ export async function createWorldsComponent(
     return response
   }
 
+  async function fetchWorldScenesAtParcel(worldName: string, pointer: string) {
+    return fetchWorldJson<{ scenes: (WorldScene & { entity?: { timestamp?: number } })[] }>(
+      `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/scenes`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ coordinates: [pointer] })
+      }
+    )
+  }
+
   async function fetchWorldSceneByPointer(worldName: string, pointer: string): Promise<WorldScene | undefined> {
     return scenesCache.fetch(JSON.stringify(['pointer', worldName.toLowerCase(), pointer]), {
       context: async () => {
-        const result = await fetchWorldJson<{ scenes: WorldScene[] }>(
-          `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/scenes`,
-          {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ coordinates: [pointer] })
-          }
-        )
+        const result = await fetchWorldScenesAtParcel(worldName, pointer)
         return result?.scenes?.find((scene) => scene.parcels?.includes(pointer))
       }
     })
@@ -112,21 +120,82 @@ export async function createWorldsComponent(
    * @returns The active scene, or undefined for a confirmed miss.
    * @throws ServiceUnavailableError when the upstream cannot verify membership.
    */
-  async function fetchWorldSceneByEntityId(worldName: string, entityId: string): Promise<WorldScene | undefined> {
-    return scenesCache.fetch(JSON.stringify(['entity', worldName.toLowerCase(), entityId.toLowerCase()]), {
-      context: async () => {
-        const result = await fetchWorldJson<{ scenes: WorldScene[] }>(
-          `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/scenes?entity_id=${encodeURIComponent(entityId.toLowerCase())}&limit=1`
-        )
-        const scene = result?.scenes?.find((candidate) => candidate.entityId.toLowerCase() === entityId.toLowerCase())
-        if (!scene) return undefined
-        const baseParcel = scene.baseParcel ?? scene.parcels?.[0]
-        if (!SceneParcels.validate({ base: baseParcel, parcels: scene.parcels })) {
-          throw new ServiceUnavailableError('World scene index returned invalid parcel metadata')
-        }
-        return { ...scene, baseParcel }
+  async function fetchWorldSceneByEntityId(
+    worldName: string,
+    entityId: string,
+    options?: ScenePermissionOptions
+  ): Promise<WorldScene | undefined> {
+    const id = entityId.toLowerCase()
+    const world = worldName.toLowerCase()
+    async function lookup(): Promise<WorldScene | undefined> {
+      const result = await fetchWorldJson<{ scenes: WorldScene[] }>(
+        `${worldContentUrl}/world/${encodeURIComponent(world)}/scenes?entity_id=${encodeURIComponent(id)}&limit=1`,
+        {},
+        !options?.skipCache
+      )
+      const scenes = result?.scenes
+      if ((scenes === null || scenes === undefined) && !options?.skipCache) return undefined
+      if (!Array.isArray(scenes) || (options?.skipCache && scenes.length > 1)) {
+        throw new ServiceUnavailableError('World scene index returned an invalid result')
       }
-    })
+      // Player lookups may locate the requested entity among multiple returned rows.
+      const scene = options?.skipCache ? scenes[0] : scenes.find((candidate) => candidate.entityId.toLowerCase() === id)
+      if (scene === undefined) return undefined
+      const baseParcel = scene?.baseParcel ?? scene?.parcels?.[0]
+      if (
+        typeof scene?.entityId !== 'string' ||
+        scene.entityId.toLowerCase() !== id ||
+        !SceneParcels.validate({ base: baseParcel, parcels: scene.parcels })
+      ) {
+        throw new ServiceUnavailableError('World scene index returned invalid deployment metadata')
+      }
+      return { ...scene, baseParcel }
+    }
+    if (options?.skipCache) return lookup()
+    return scenesCache.fetch(JSON.stringify(['entity', world, id]), { context: lookup })
+  }
+
+  /**
+   * A fresh exact index miss may be a new deployment being indexed. Only retire a server
+   * when its immutable entity and the active occupant of its base parcel establish ordering.
+   */
+  async function requireActiveServerScene(worldName: string, entityId: string): Promise<WorldScene> {
+    const active = await fetchWorldSceneByEntityId(worldName, entityId, { skipCache: true })
+    if (active) return active
+
+    const requested = await fetchWorldJson<{ timestamp?: number; metadata?: WorldSceneEntityMetadata }>(
+      `${worldContentUrl}/contents/${encodeURIComponent(entityId.toLowerCase())}`
+    )
+    const metadata = requested?.metadata
+    const declaredWorld = metadata?.worldConfiguration?.name ?? metadata?.worldConfiguration?.dclName
+    const timestamp = requested?.timestamp
+    if (
+      typeof declaredWorld === 'string' &&
+      declaredWorld.toLowerCase() === worldName.toLowerCase() &&
+      SceneParcels.validate(metadata?.scene) &&
+      typeof timestamp === 'number' &&
+      Number.isSafeInteger(timestamp) &&
+      timestamp > 0
+    ) {
+      const base = metadata.scene.base
+      const index = await fetchWorldScenesAtParcel(worldName, base)
+      const occupant = Array.isArray(index?.scenes) && index.scenes.length === 1 ? index.scenes[0] : undefined
+      const newerTimestamp = occupant?.entity?.timestamp
+      if (
+        typeof occupant?.worldName === 'string' &&
+        occupant.worldName.toLowerCase() === worldName.toLowerCase() &&
+        IPFSv2.validate(occupant.entityId) &&
+        occupant.entityId.toLowerCase() !== entityId.toLowerCase() &&
+        Array.isArray(occupant.parcels) &&
+        occupant.parcels.includes(base) &&
+        typeof newerTimestamp === 'number' &&
+        Number.isSafeInteger(newerTimestamp) &&
+        newerTimestamp > timestamp
+      ) {
+        throw new StaleSceneDeploymentError()
+      }
+    }
+    throw new ServiceUnavailableError('Active world deployment cannot yet be verified')
   }
 
   async function hasWorldOwnerPermission(
@@ -368,6 +437,7 @@ export async function createWorldsComponent(
   }
 
   return {
+    requireActiveServerScene,
     resolveWorldSceneId,
     resolveWorldScene,
     [STOP_COMPONENT]: async () => {

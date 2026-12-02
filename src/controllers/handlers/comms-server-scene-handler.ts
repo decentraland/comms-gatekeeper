@@ -46,8 +46,14 @@ export async function commsServerSceneHandler(
   // through to the scene-room name below — which is what `/get-scene-adapter` mints for it.
   // Any other name lands the authoritative server in a different room than its own clients.
   if (isWorld) {
-    const worldSceneId = await worlds.resolveWorldSceneId(realmName, sceneId, parcel, { allowPreviousDeployment: true })
-    room = livekit.getWorldSceneRoomName(realmName, worldSceneId)
+    if (sceneId.toLowerCase().endsWith('.eth')) {
+      throw new InvalidRequestError('Authoritative servers must identify a scene entity')
+    }
+    const scene = await worlds.requireActiveServerScene(realmName, sceneId)
+    if (parcel && !scene.parcels.includes(parcel)) {
+      throw new InvalidRequestError('Signed parcel does not belong to the active scene')
+    }
+    room = livekit.getWorldSceneRoomName(realmName, scene.entityId.toLowerCase())
   } else {
     room = livekit.getSceneRoomName(realmName, sceneId)
   }
