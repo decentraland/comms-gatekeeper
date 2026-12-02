@@ -160,6 +160,7 @@ describe('worlds adapter', () => {
 
     describe.each([
       { ok: false, status: 404 },
+      { ok: true, json: async () => ({ scenes: [{ entityId: 'scene-id' }, { entityId: 'other' }] }) },
       { ok: true, json: async () => ({}) },
       { ok: true, json: async () => ({ scenes: [{ entityId: 'different', parcels: ['1,2'] }] }) }
     ])('and the exact index lookup is inconclusive (%#)', (response) => {
@@ -170,6 +171,34 @@ describe('worlds adapter', () => {
         await expect(
           worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id', { skipCache: true })
         ).rejects.toThrow(ServiceUnavailableError)
+      })
+    })
+
+    describe('and a player lookup receives multiple index rows', () => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce({
+          ok: true,
+          json: async () => ({
+            scenes: [
+              { entityId: 'other', parcels: ['0,0'] },
+              { entityId: 'scene-id', parcels: ['1,2'] }
+            ]
+          })
+        })
+      })
+      it('should use the row matching the requested deployment', async () => {
+        await expect(worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')).resolves.toMatchObject({
+          baseParcel: '1,2'
+        })
+      })
+    })
+
+    describe('and a player lookup receives no scenes field', () => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce({ ok: true, json: async () => ({}) })
+      })
+      it('should return a lookup miss', async () => {
+        await expect(worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')).resolves.toBeUndefined()
       })
     })
 

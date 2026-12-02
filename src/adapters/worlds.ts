@@ -133,15 +133,14 @@ export async function createWorldsComponent(
         {},
         !options?.skipCache
       )
-      if (result === undefined && !options?.skipCache) return undefined
-      if (!Array.isArray(result?.scenes) || result.scenes.length > 1) {
+      const scenes = result?.scenes
+      if ((scenes === null || scenes === undefined) && !options?.skipCache) return undefined
+      if (!Array.isArray(scenes) || (options?.skipCache && scenes.length > 1)) {
         throw new ServiceUnavailableError('World scene index returned an invalid result')
       }
-      if (result.scenes.length === 0) return undefined
-      const scene = result.scenes[0]
-      if (!options?.skipCache && typeof scene?.entityId === 'string' && scene.entityId.toLowerCase() !== id) {
-        return undefined
-      }
+      // Player lookups may locate the requested entity among multiple returned rows.
+      const scene = options?.skipCache ? scenes[0] : scenes.find((candidate) => candidate.entityId.toLowerCase() === id)
+      if (scene === undefined) return undefined
       const baseParcel = scene?.baseParcel ?? scene?.parcels?.[0]
       if (
         typeof scene?.entityId !== 'string' ||

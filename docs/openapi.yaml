@@ -338,6 +338,9 @@ paths:
         the active entity; old deployment IDs are never remapped into another server room.
         Only a 409 carrying STALE_SCENE_DEPLOYMENT tells the caller to stop the runtime.
         This requires a newer active deployment at the original base parcel. An empty or lagging index returns 503.
+        If an undeployment or move leaves the original base parcel empty, verification remains
+        retryable. Multiplayer also requires a newer occupant there for retirement, so a running
+        worker can continue until its room drains.
         A legacy world name or a signed parcel outside the active deployment returns 400.
         Verification outages return 503 with Retry-After and must remain retryable.
       security:
