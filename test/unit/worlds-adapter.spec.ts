@@ -194,7 +194,14 @@ describe('worlds adapter', () => {
           mockFetch.fetch.mockResolvedValueOnce({
             ok: true,
             json: async () => ({
-              scenes: [{ worldName: 'name.eth', entityId: 'another-id', parcels: [parcel], entity: { timestamp } }]
+              scenes: [
+                {
+                  worldName: 'name.eth',
+                  entityId: 'bafkreihxhz7kn2fkptfnvj2wmrzxmchhnq4r3ahnhlpy7r7ds4azr4z4zu',
+                  parcels: [parcel],
+                  entity: { timestamp }
+                }
+              ]
             })
           })
         })
@@ -206,6 +213,22 @@ describe('worlds adapter', () => {
               method: 'POST',
               body: JSON.stringify({ coordinates: ['1,2'] })
             })
+          )
+        })
+      })
+
+      describe('and the index returns a malformed replacement ID', () => {
+        beforeEach(() => {
+          mockFetch.fetch.mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({
+              scenes: [{ worldName: 'name.eth', entityId: 'invalid-id', parcels: ['1,2'], entity: { timestamp: 201 } }]
+            })
+          })
+        })
+        it('should keep the deployment retryable', async () => {
+          await expect(worldsComponent.requireActiveServerScene('name.eth', 'requested')).rejects.toThrow(
+            ServiceUnavailableError
           )
         })
       })

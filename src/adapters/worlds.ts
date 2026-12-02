@@ -1,7 +1,7 @@
 import { ScenePermissionOptions } from '../types/scene-manager.type'
 import { STOP_COMPONENT } from '@well-known-components/interfaces'
 import { LRUCache } from 'lru-cache'
-import { SceneParcels } from '@dcl/schemas'
+import { IPFSv2, SceneParcels } from '@dcl/schemas'
 import { AppComponents, NamesResponse } from '../types'
 import { ensureSlashAtTheEnd } from '../logic/utils'
 import {
@@ -185,8 +185,7 @@ export async function createWorldsComponent(
       if (
         typeof occupant?.worldName === 'string' &&
         occupant.worldName.toLowerCase() === worldName.toLowerCase() &&
-        typeof occupant.entityId === 'string' &&
-        occupant.entityId.length > 0 &&
+        IPFSv2.validate(occupant.entityId) &&
         occupant.entityId.toLowerCase() !== entityId.toLowerCase() &&
         Array.isArray(occupant.parcels) &&
         occupant.parcels.includes(base) &&
