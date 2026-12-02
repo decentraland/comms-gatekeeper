@@ -31,7 +31,11 @@ export type IWorldComponent = IBaseComponent & {
     options?: { allowPreviousDeployment?: boolean }
   ): Promise<ResolvedWorldScene>
   /** Finds an active deployment in the specified world, including legacy entities without metadata. */
-  fetchWorldSceneByEntityId(worldName: string, entityId: string): Promise<WorldScene | undefined>
+  fetchWorldSceneByEntityId(
+    worldName: string,
+    entityId: string,
+    options?: ScenePermissionOptions
+  ): Promise<WorldScene | undefined>
   fetchWorldActionPermissions(
     worldName: string,
     options?: ScenePermissionOptions

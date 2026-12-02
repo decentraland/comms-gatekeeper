@@ -140,6 +140,39 @@ describe('worlds adapter', () => {
       })
     })
 
+    describe('and an authoritative server checks again immediately after undeployment', () => {
+      beforeEach(() => {
+        mockFetch.fetch
+          .mockResolvedValueOnce({
+            ok: true,
+            json: async () => ({ scenes: [{ entityId: 'scene-id', parcels: ['1,2'] }] })
+          })
+          .mockResolvedValueOnce({ ok: true, json: async () => ({ scenes: [] }) })
+      })
+
+      it('should bypass the cached active deployment', async () => {
+        await worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id')
+        await expect(
+          worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id', { skipCache: true })
+        ).resolves.toBeUndefined()
+      })
+    })
+
+    describe.each([
+      { ok: false, status: 404 },
+      { ok: true, json: async () => ({}) },
+      { ok: true, json: async () => ({ scenes: [{ entityId: 'different', parcels: ['1,2'] }] }) }
+    ])('and the exact index lookup is inconclusive (%#)', (response) => {
+      beforeEach(() => {
+        mockFetch.fetch.mockResolvedValueOnce(response)
+      })
+      it('should report a verification outage', async () => {
+        await expect(
+          worldsComponent.fetchWorldSceneByEntityId('name.eth', 'scene-id', { skipCache: true })
+        ).rejects.toThrow(ServiceUnavailableError)
+      })
+    })
+
     describe('and an unknown entity is requested in a large world', () => {
       beforeEach(() => {
         mockFetch.fetch.mockResolvedValue({

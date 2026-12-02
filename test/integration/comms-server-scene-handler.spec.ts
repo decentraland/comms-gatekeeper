@@ -1,4 +1,4 @@
-import { InvalidRequestError, ServiceUnavailableError } from '../../src/types/errors'
+import { ServiceUnavailableError } from '../../src/types/errors'
 import { test } from '../components'
 import { makeRequest } from '../utils'
 import * as handlersUtils from '../../src/logic/utils'
@@ -16,7 +16,6 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
   let validateResult: ValidateResult
 
   beforeEach(async () => {
-    stubComponents.worlds.resolveWorldSceneId.mockImplementation(async (_world, sceneId) => sceneId.toLowerCase())
     // Set up default validate result
     validateResult = {
       identity: mockServerPublicKey,
@@ -99,7 +98,12 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
       validateResult.realm.hostname = 'worlds-content-server.decentraland.org'
       validateResult.isWorld = true
       jest.spyOn(handlersUtils, 'validate').mockResolvedValue(validateResult)
-      stubComponents.worlds.resolveWorldSceneId.mockResolvedValue(mockSceneId)
+      stubComponents.worlds.fetchWorldSceneByEntityId.mockResolvedValue({
+        worldName: mockWorldRealm,
+        deployer: mockServerPublicKey,
+        entityId: mockSceneId,
+        parcels: [mockParcel]
+      })
       stubComponents.livekit.getWorldSceneRoomName.mockReturnValue('world-room-active-world-scene')
     })
 
@@ -114,7 +118,9 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
         })
 
         expect(response.status).toBe(200)
-        expect(stubComponents.worlds.resolveWorldSceneId).toHaveBeenCalledWith(mockWorldRealm, mockSceneId, mockParcel)
+        expect(stubComponents.worlds.fetchWorldSceneByEntityId).toHaveBeenCalledWith(mockWorldRealm, mockSceneId, {
+          skipCache: true
+        })
         expect(stubComponents.livekit.getWorldSceneRoomName).toHaveBeenCalledWith(mockWorldRealm, mockSceneId)
         expect(stubComponents.livekit.generateCredentials).toHaveBeenCalledWith(
           'authoritative-server',
@@ -125,14 +131,14 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
       })
     })
 
-    describe('and a resolver returns a different deployment', () => {
+    describe('and the signed parcel is outside the active scene', () => {
       beforeEach(() => {
-        stubComponents.worlds.resolveWorldSceneId.mockResolvedValueOnce('new-deployment')
+        validateResult.parcel = '0,0'
       })
 
-      it('should refuse to put old code in the new server room', async () => {
+      it('should reject the request without retiring the active deployment', async () => {
         expect(await makeRequest(components.localFetch, '/get-server-scene-adapter', { method: 'POST' })).toMatchObject(
-          { status: 409 }
+          { status: 400 }
         )
         expect(stubComponents.livekit.generateCredentials).not.toHaveBeenCalled()
       })
@@ -140,7 +146,9 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
 
     describe('and deployment verification is unavailable', () => {
       beforeEach(() => {
-        stubComponents.worlds.resolveWorldSceneId.mockRejectedValueOnce(new ServiceUnavailableError('upstream down'))
+        stubComponents.worlds.fetchWorldSceneByEntityId.mockRejectedValueOnce(
+          new ServiceUnavailableError('upstream down')
+        )
       })
 
       it('should return a retryable 503 without minting credentials', async () => {
@@ -153,7 +161,7 @@ test('POST /get-server-scene-adapter', ({ components, stubComponents }) => {
 
     describe('and the active scene cannot be resolved', () => {
       beforeEach(() => {
-        stubComponents.worlds.resolveWorldSceneId.mockRejectedValue(new InvalidRequestError('HTTP 404'))
+        stubComponents.worlds.fetchWorldSceneByEntityId.mockResolvedValueOnce(undefined)
       })
 
       it('should respond with a terminal 409 without minting credentials', async () => {
