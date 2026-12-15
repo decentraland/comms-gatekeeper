@@ -68,7 +68,7 @@ export async function addSceneAdminHandler(
     adminToAdd = nameOwner.toLowerCase()
   }
 
-  const userToAddScenePermissions = await getUserScenePermissions(place, adminToAdd)
+  const userToAddScenePermissions = await getUserScenePermissions(place, adminToAdd, { skipCache: true })
 
   if (
     userToAddScenePermissions.owner ||

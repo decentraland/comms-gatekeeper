@@ -235,7 +235,7 @@ describe('when managing presenters', () => {
       it('should check the caller against the full place, including all of its parcels', async () => {
         await castComponent.getPresenters(roomId, '0xadmin')
 
-        expect(mockSceneManager.isSceneOwnerOrAdmin).toHaveBeenCalledWith(scenePlace, '0xadmin')
+        expect(mockSceneManager.isSceneOwnerOrAdmin).toHaveBeenCalledWith(scenePlace, '0xadmin', { skipCache: true })
       })
     })
 

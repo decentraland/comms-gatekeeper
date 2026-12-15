@@ -23,7 +23,11 @@ describe('when upstream lookups use short-lived shared caches', () => {
     now = 1000
     jest.useFakeTimers({ doNotFake: ['performance'] })
     jest.spyOn(performance, 'now').mockImplementation(() => now)
-    const config = createConfigMockedComponent({ requireString: jest.fn().mockResolvedValue('https://upstream') })
+    const config = createConfigMockedComponent({
+      requireString: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'COMMS_GATEKEEPER_AUTH_TOKEN' ? 'fixture' : 'https://upstream'))
+    })
     const logs = createLoggerMockedComponent()
     fetch = createFetchMockedComponent()
     const cachedFetch = await cachedFetchComponent({ fetch, logs })
@@ -253,6 +257,37 @@ describe('when upstream lookups use short-lived shared caches', () => {
         jest.advanceTimersByTime(2)
         await worlds.hasWorldOwnerPermission('0xabc', 'name.eth', { shortCache: true })
         expect(fetch.fetch).toHaveBeenCalledTimes(3)
+      })
+      describe('and the name was transferred while cached', () => {
+        let formerOwner: string
+        beforeEach(async () => {
+          formerOwner = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          await worlds.hasWorldOwnerPermission(formerOwner, 'name.eth')
+        })
+
+        it('should verify mutations through the authenticated endpoint', async () => {
+          fetch.fetch.mockResolvedValueOnce(
+            new Response(JSON.stringify({ owner: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }))
+          )
+          await expect(worlds.hasWorldOwnerPermission(formerOwner, 'NAME.ETH', { skipCache: true })).resolves.toBe(
+            false
+          )
+          expect(fetch.fetch).toHaveBeenLastCalledWith(
+            'https://upstream/internal/world/name.eth/owner',
+            expect.objectContaining({
+              method: 'POST',
+              redirect: 'error',
+              headers: { Authorization: 'Bearer fixture' }
+            })
+          )
+        })
+
+        it('should fail closed when the fresh owner response is missing', async () => {
+          fetch.fetch.mockResolvedValueOnce(new Response('{}'))
+          await expect(worlds.hasWorldOwnerPermission(formerOwner, 'name.eth', { skipCache: true })).rejects.toThrow(
+            ServiceUnavailableError
+          )
+        })
       })
       it('should report a name provider outage as retryable', async () => {
         fetch.fetch.mockResolvedValueOnce(new Response('', { status: 503 }))

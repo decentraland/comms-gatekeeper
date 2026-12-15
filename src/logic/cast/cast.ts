@@ -524,7 +524,7 @@ export function createCastComponent(
     }
 
     const place = await places.getPlaceById(streamAccess.place_id)
-    const isAdmin = await sceneManager.isSceneOwnerOrAdmin(place, callerAddress)
+    const isAdmin = await sceneManager.isSceneOwnerOrAdmin(place, callerAddress, { skipCache: true })
     if (!isAdmin) {
       throw new NotSceneAdminError('Only scene administrators can manage presenters')
     }

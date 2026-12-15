@@ -23,6 +23,7 @@ export async function createWorldsComponent(
   const logger = logs.getLogger('world-component')
 
   const worldContentUrl = await config.requireString('WORLD_CONTENT_URL')
+  const gatekeeperToken = await config.requireString('COMMS_GATEKEEPER_AUTH_TOKEN')
 
   const sceneEntityMetadataCache = new LRUCache<string, WorldSceneEntityMetadata>({ max: 1000, ttl: 300000 })
   const requestTimeout = (await config.getNumber('WORLD_SCENE_REQUEST_TIMEOUT_MS')) ?? 5000
@@ -212,6 +213,33 @@ export async function createWorldsComponent(
   ): Promise<boolean> {
     if (!worldName.toLowerCase().endsWith('.eth')) {
       throw new InvalidRequestError(`Invalid world name: ${worldName}, should end with .dcl.eth or .eth`)
+    }
+
+    if (options?.skipCache) {
+      // Do not fall back to cached ownership if the fresh check is unavailable.
+      permissionsCache.delete(permissionsUrl(worldName))
+      try {
+        const response = await fetch.fetch(
+          `${worldContentUrl}/internal/world/${encodeURIComponent(worldName.toLowerCase())}/owner`,
+          {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${gatekeeperToken}` },
+            redirect: 'error',
+            signal: AbortSignal.timeout(requestTimeout)
+          }
+        )
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined)
+          throw new Error('World owner lookup failed')
+        }
+        const { owner } = await response.json()
+        if (owner === null) return false
+        if (typeof owner === 'string' && EthAddress.validate(owner))
+          return owner.toLowerCase() === authAddress.toLowerCase()
+      } catch {
+        // Transport errors may contain request details. Keep the bearer credential out of logs.
+      }
+      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
     }
 
     const permissions = await fetchWorldActionPermissions(worldName, options)

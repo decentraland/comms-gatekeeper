@@ -2097,7 +2097,7 @@ describe('SceneBanComponent', () => {
         skipCache: true
       })
       expect(sceneManagerMockedComponent.getUserScenePermissions).toHaveBeenCalledWith(mockWorldPlace, '0x123', {
-        shortCache: true
+        skipCache: true
       })
       expect(livekitMockedComponent.removeParticipant.mock.calls).toEqual([
         ['current-room', '0x123'],

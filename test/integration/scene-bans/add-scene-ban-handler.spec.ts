@@ -262,10 +262,41 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
           async (url) =>
             new Response(
               JSON.stringify(
+                String(url).endsWith('/owner')
+                  ? { owner: null }
+                  : String(url).endsWith('/permissions')
+                    ? {
+                        permissions: {
+                          access: { type: 'unrestricted' },
+                          streaming: { type: 'allow-list', wallets: [] },
+                          deployment: { type: 'allow-list', wallets: [] }
+                        }
+                      }
+                    : { parcels: [] }
+              )
+            )
+        )
+      })
+
+      it('should allow the admin to ban a participant', async () => {
+        const response = await banParticipant()
+        expect(response.status).toBe(204)
+        cleanup.trackInsert('scene_bans', { place_id: worldPlaceId })
+      })
+    })
+
+    describe('and the target is the new owner', () => {
+      beforeEach(() => {
+        upstream.fetch
+          .mockResolvedValueOnce(new Response(JSON.stringify({ owner: null })))
+          .mockResolvedValueOnce(new Response(JSON.stringify({ owner: nonOwner.authChain[0].payload })))
+        upstream.fetch.mockImplementation(
+          async (url) =>
+            new Response(
+              JSON.stringify(
                 String(url).endsWith('/permissions')
                   ? {
                       permissions: {
-                        access: { type: 'unrestricted' },
                         streaming: { type: 'allow-list', wallets: [] },
                         deployment: { type: 'allow-list', wallets: [] }
                       }
@@ -276,10 +307,11 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
         )
       })
 
-      it('should allow the admin to ban a participant', async () => {
+      it('should refresh ownership for the target before persisting a ban', async () => {
         const response = await banParticipant()
-        expect(response.status).toBe(204)
-        cleanup.trackInsert('scene_bans', { place_id: worldPlaceId })
+        expect(response.status).toBe(400)
+        expect(upstream.fetch.mock.calls.filter(([url]) => String(url).endsWith('/owner'))).toHaveLength(2)
+        expect(stubComponents.livekit.removeParticipant).not.toHaveBeenCalled()
       })
     })
 

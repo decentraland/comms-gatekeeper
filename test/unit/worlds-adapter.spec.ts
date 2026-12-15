@@ -9,7 +9,6 @@ import { createLoggerMockedComponent } from '../mocks/logger-mock'
 
 describe('worlds adapter', () => {
   const worldContentUrl = 'https://worlds-content.example.com'
-  const lambdasUrl = 'https://lambdas.example.com/'
 
   let worldsComponent: IWorldComponent
   let mockConfig: ReturnType<typeof createConfigMockedComponent>
@@ -24,8 +23,8 @@ describe('worlds adapter', () => {
         switch (key) {
           case 'WORLD_CONTENT_URL':
             return Promise.resolve(worldContentUrl)
-          case 'LAMBDAS_URL':
-            return Promise.resolve(lambdasUrl)
+          case 'COMMS_GATEKEEPER_AUTH_TOKEN':
+            return Promise.resolve('fixture')
           default:
             return Promise.reject(new Error(`Unknown key: ${key}`))
         }
