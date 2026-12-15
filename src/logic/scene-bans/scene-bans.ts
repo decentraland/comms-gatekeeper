@@ -373,11 +373,7 @@ export function createSceneBansComponent(
     const place = isWorld ? await places.getWorldScenePlace(realmName, parcel) : await places.getPlaceByParcel(parcel)
 
     // Check if the user requesting the list has permission
-    const isOwnerOrAdmin = await sceneManager.isSceneOwnerOrAdmin(
-      place,
-      lowercasedRequestedBy,
-      place.world ? { skipCache: true } : { shortCache: true }
-    )
+    const isOwnerOrAdmin = await sceneManager.isSceneOwnerOrAdmin(place, lowercasedRequestedBy, { shortCache: true })
     if (!isOwnerOrAdmin) {
       throw new UnauthorizedError('User does not have permission to list scene bans')
     }

@@ -57,6 +57,34 @@ describe('worlds adapter', () => {
     })
   })
 
+  describe.each([401, 404])('when fresh ownership returns HTTP %i', (status) => {
+    beforeEach(() => {
+      mockFetch.fetch.mockResolvedValueOnce(new Response('sensitive', { status }))
+    })
+    it('should log only the status and error class and fail closed', async () => {
+      await expect(worldsComponent.hasWorldOwnerPermission('0xabc', 'name.eth', { skipCache: true })).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockLogger.warn.mock.calls).toEqual([
+        ['Fresh world ownership lookup failed', { status, errorClass: 'Error' }]
+      ])
+    })
+  })
+
+  describe('when the owner transport fails', () => {
+    beforeEach(() => {
+      mockFetch.fetch.mockRejectedValueOnce(new TypeError('Authorization: Bearer fixture'))
+    })
+    it('should omit the request and error message from the log', async () => {
+      await expect(worldsComponent.hasWorldOwnerPermission('0xabc', 'name.eth', { skipCache: true })).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockLogger.warn.mock.calls).toEqual([
+        ['Fresh world ownership lookup failed', { status: 'no response', errorClass: 'TypeError' }]
+      ])
+    })
+  })
+
   describe('when resolving a world scene ID', () => {
     describe('and a content ID belongs to the signed parcel', () => {
       beforeEach(() => {

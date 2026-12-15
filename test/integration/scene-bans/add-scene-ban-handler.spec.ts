@@ -287,9 +287,7 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
 
     describe('and the target is the new owner', () => {
       beforeEach(() => {
-        upstream.fetch
-          .mockResolvedValueOnce(new Response(JSON.stringify({ owner: null })))
-          .mockResolvedValueOnce(new Response(JSON.stringify({ owner: nonOwner.authChain[0].payload })))
+        upstream.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ owner: nonOwner.authChain[0].payload })))
         upstream.fetch.mockImplementation(
           async (url) =>
             new Response(
@@ -310,7 +308,7 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
       it('should refresh ownership for the target before persisting a ban', async () => {
         const response = await banParticipant()
         expect(response.status).toBe(400)
-        expect(upstream.fetch.mock.calls.filter(([url]) => String(url).endsWith('/owner'))).toHaveLength(2)
+        expect(upstream.fetch.mock.calls.filter(([url]) => String(url).endsWith('/owner'))).toHaveLength(1)
         expect(stubComponents.livekit.removeParticipant).not.toHaveBeenCalled()
       })
     })

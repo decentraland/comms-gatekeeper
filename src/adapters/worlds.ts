@@ -218,6 +218,7 @@ export async function createWorldsComponent(
     if (options?.skipCache) {
       // Do not fall back to cached ownership if the fresh check is unavailable.
       permissionsCache.delete(permissionsUrl(worldName))
+      let status: number | undefined
       try {
         const response = await fetch.fetch(
           `${worldContentUrl}/internal/world/${encodeURIComponent(worldName.toLowerCase())}/owner`,
@@ -228,6 +229,7 @@ export async function createWorldsComponent(
             signal: AbortSignal.timeout(requestTimeout)
           }
         )
+        status = response.status
         if (!response.ok) {
           await response.body?.cancel().catch(() => undefined)
           throw new Error('World owner lookup failed')
@@ -236,10 +238,15 @@ export async function createWorldsComponent(
         if (owner === null) return false
         if (typeof owner === 'string' && EthAddress.validate(owner))
           return owner.toLowerCase() === authAddress.toLowerCase()
-      } catch {
-        // Transport errors may contain request details. Keep the bearer credential out of logs.
+        throw new TypeError('Invalid owner response')
+      } catch (error) {
+        // Error messages and request objects may include the service credential.
+        logger.warn('Fresh world ownership lookup failed', {
+          status: status ?? 'no response',
+          errorClass: error instanceof Error ? error.constructor.name : 'Unknown'
+        })
+        throw new ServiceUnavailableError('World ownership is temporarily unavailable')
       }
-      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
     }
 
     const permissions = await fetchWorldActionPermissions(worldName, options)
