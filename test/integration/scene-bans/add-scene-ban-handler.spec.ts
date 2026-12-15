@@ -1,3 +1,7 @@
+import { createSceneManagerComponent } from '../../../src/adapters/scene-manager'
+import { createWorldsComponent } from '../../../src/adapters/worlds'
+import { cachedFetchComponent } from '../../../src/adapters/fetch'
+import { createFetchMockedComponent } from '../../mocks/fetch-mock'
 import { test } from '../../components'
 import { makeRequest, owner, admin, nonOwner } from '../../utils'
 import { TestCleanup } from '../../db-cleanup'
@@ -215,6 +219,82 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
 
       // Track the ban for cleanup
       cleanup.trackInsert('scene_bans', { id: banResult.rows[0].id })
+    })
+  })
+
+  describe('when a scene admin requests a world ban', () => {
+    let upstream: ReturnType<typeof createFetchMockedComponent>
+
+    beforeEach(async () => {
+      upstream = createFetchMockedComponent()
+      const { logs, config, lands } = components
+      const cachedFetch = await cachedFetchComponent({ fetch: upstream, logs })
+      const worlds = await createWorldsComponent({ config, logs, fetch: upstream, cachedFetch })
+      stubComponents.sceneAdminManager.isAdmin.mockImplementation(
+        async (_, address) => address === admin.authChain[0].payload
+      )
+      const manager = await createSceneManagerComponent({
+        worlds,
+        lands,
+        sceneAdminManager: stubComponents.sceneAdminManager
+      })
+      stubComponents.sceneManager.isSceneOwnerOrAdmin.mockImplementation(manager.isSceneOwnerOrAdmin)
+      stubComponents.sceneManager.getUserScenePermissions.mockImplementation(manager.getUserScenePermissions)
+      metadataWorld.identity = admin.authChain[0].payload
+    })
+
+    async function banParticipant() {
+      return makeRequest(
+        components.localFetch,
+        '/scene-bans',
+        {
+          method: 'POST',
+          body: JSON.stringify({ banned_address: nonOwner.authChain[0].payload }),
+          metadata: metadataWorld
+        },
+        admin
+      )
+    }
+
+    describe('and the permissions response has no owner', () => {
+      beforeEach(() => {
+        upstream.fetch.mockImplementation(
+          async (url) =>
+            new Response(
+              JSON.stringify(
+                String(url).endsWith('/permissions')
+                  ? {
+                      permissions: {
+                        access: { type: 'unrestricted' },
+                        streaming: { type: 'allow-list', wallets: [] },
+                        deployment: { type: 'allow-list', wallets: [] }
+                      }
+                    }
+                  : { parcels: [] }
+              )
+            )
+        )
+      })
+
+      it('should allow the admin to ban a participant', async () => {
+        const response = await banParticipant()
+        expect(response.status).toBe(204)
+        cleanup.trackInsert('scene_bans', { place_id: worldPlaceId })
+      })
+    })
+
+    describe('and the permissions provider returns a failure', () => {
+      beforeEach(() => {
+        upstream.fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
+      })
+
+      it('should return a retryable 503 without persisting a ban', async () => {
+        const response = await banParticipant()
+        expect(response.status).toBe(503)
+        expect(response.headers.get('Retry-After')).toBe('1')
+        const bans = await components.database.query(SQL`SELECT id FROM scene_bans WHERE place_id = ${worldPlaceId}`)
+        expect(bans.rowCount).toBe(0)
+      })
     })
   })
 

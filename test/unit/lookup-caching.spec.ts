@@ -263,3 +263,54 @@ describe('when upstream lookups use short-lived shared caches', () => {
     })
   })
 })
+
+describe('when parcel permissions have a longer TTL than owner checks', () => {
+  let worlds: IWorldComponent
+  let fetch: ReturnType<typeof createFetchMockedComponent>
+  let address: string
+  let now: number
+
+  beforeEach(async () => {
+    now = 1000
+    jest.useFakeTimers({ doNotFake: ['performance'] })
+    jest.spyOn(performance, 'now').mockImplementation(() => now)
+    address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const config = createConfigMockedComponent({
+      requireString: jest.fn().mockResolvedValue('https://upstream'),
+      getNumber: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? 300000 : undefined))
+    })
+    const logs = createLoggerMockedComponent()
+    fetch = createFetchMockedComponent()
+    const cachedFetch = await cachedFetchComponent({ fetch, logs })
+    worlds = await createWorldsComponent({ config, logs, fetch, cachedFetch })
+    fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ owner: address })))
+  })
+
+  afterEach(async () => {
+    await worlds[STOP_COMPONENT]?.()
+    jest.restoreAllMocks()
+    jest.useRealTimers()
+  })
+
+  it('should refresh a regular cached read for ban protection after thirty seconds', async () => {
+    await worlds.fetchWorldActionPermissions('name.eth')
+    now += 30001
+    jest.advanceTimersByTime(2)
+    await expect(worlds.hasWorldOwnerPermission(address, 'name.eth', { shortCache: true })).resolves.toBe(true)
+    expect(fetch.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  describe('and the owner is malformed', () => {
+    beforeEach(() => {
+      fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ owner: 'invalid' })))
+    })
+
+    it('should retry on the next read without waiting for cache expiry', async () => {
+      await expect(worlds.hasWorldOwnerPermission(address, 'name.eth')).rejects.toThrow(ServiceUnavailableError)
+      await expect(worlds.hasWorldOwnerPermission(address, 'name.eth')).resolves.toBe(true)
+      expect(fetch.fetch).toHaveBeenCalledTimes(2)
+    })
+  })
+})

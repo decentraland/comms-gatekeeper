@@ -27,7 +27,8 @@ export async function createWorldsComponent(
   const sceneCacheTtl = (await config.getNumber('WORLD_SCENE_CACHE_TTL_MS')) ?? 5000
   const parcelPermissionsCacheTtl = (await config.getNumber('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS')) ?? 30000
   const permissionsCache = cachedFetch.cache<PermissionsOverWorld>({
-    ttl: parcelPermissionsCacheTtl,
+    // All callers share one entry. Even a regular read must respect the ban protection window.
+    ttl: parcelPermissionsCacheTtl > 0 ? Math.min(parcelPermissionsCacheTtl, 30000) : 30000,
     allowStaleOnFetchRejection: false
   })
   const scenesCache = cachedFetch.cache<WorldScene>({ ttl: sceneCacheTtl, allowStaleOnFetchRejection: false })
@@ -65,15 +66,15 @@ export async function createWorldsComponent(
     }
   }
 
+  function permissionsUrl(worldName: string): string {
+    return `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions`
+  }
+
   async function fetchWorldActionPermissions(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<PermissionsOverWorld | undefined> {
-    const response = await permissionsCache.fetch(
-      `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions`,
-      { forceRefresh: options?.skipCache }
-    )
-    return response
+    return permissionsCache.fetch(permissionsUrl(worldName), { forceRefresh: options?.skipCache })
   }
 
   async function fetchWorldScenesAtParcel(worldName: string, pointer: string) {
@@ -202,8 +203,18 @@ export async function createWorldsComponent(
     }
 
     const permissions = await fetchWorldActionPermissions(worldName, options)
-    // A false negative would also remove the owner's protection from scene bans.
-    if (!permissions?.owner || !EthAddress.validate(permissions.owner)) {
+    // A valid ownerless response still allows independent admin and delegated permission checks.
+    if (
+      permissions?.owner === undefined &&
+      permissions?.permissions?.access?.type &&
+      permissions.permissions.deployment?.type &&
+      permissions.permissions.streaming?.type
+    ) {
+      return false
+    }
+
+    if (!permissions || typeof permissions.owner !== 'string' || !EthAddress.validate(permissions.owner)) {
+      permissionsCache.delete(permissionsUrl(worldName))
       throw new ServiceUnavailableError('World ownership is temporarily unavailable')
     }
 

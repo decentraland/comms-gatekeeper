@@ -31,7 +31,8 @@ describe('WorldComponent', () => {
 
     const mockCachedFetch = {
       cache: jest.fn().mockImplementation(() => ({
-        fetch: mockFetch
+        fetch: mockFetch,
+        delete: jest.fn()
       }))
     }
 
