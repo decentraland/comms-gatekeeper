@@ -14,6 +14,8 @@ import {
 import { getErrorMessage } from '../logic/errors'
 import { InvalidRequestError, ServiceUnavailableError, StaleSceneDeploymentError } from '../types/errors'
 
+const MAX_WORLD_PERMISSIONS_TTL_MS = 30000
+
 export async function createWorldsComponent(
   components: Pick<AppComponents, 'config' | 'cachedFetch' | 'fetch' | 'logs'>
 ): Promise<IWorldComponent> {
@@ -26,9 +28,19 @@ export async function createWorldsComponent(
   const requestTimeout = (await config.getNumber('WORLD_SCENE_REQUEST_TIMEOUT_MS')) ?? 5000
   const sceneCacheTtl = (await config.getNumber('WORLD_SCENE_CACHE_TTL_MS')) ?? 5000
   const parcelPermissionsCacheTtl = (await config.getNumber('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS')) ?? 30000
+  // All readers share the ownership entry, including checks that protect owners from bans.
+  const permissionsTtl =
+    parcelPermissionsCacheTtl > 0
+      ? Math.min(parcelPermissionsCacheTtl, MAX_WORLD_PERMISSIONS_TTL_MS)
+      : MAX_WORLD_PERMISSIONS_TTL_MS
+  if (permissionsTtl !== parcelPermissionsCacheTtl) {
+    logger.info('World permissions cache TTL limited for owner checks', {
+      parcelTtlMs: parcelPermissionsCacheTtl,
+      worldPermissionsTtlMs: permissionsTtl
+    })
+  }
   const permissionsCache = cachedFetch.cache<PermissionsOverWorld>({
-    // All callers share one entry. Even a regular read must respect the ban protection window.
-    ttl: parcelPermissionsCacheTtl > 0 ? Math.min(parcelPermissionsCacheTtl, 30000) : 30000,
+    ttl: permissionsTtl,
     allowStaleOnFetchRejection: false
   })
   const scenesCache = cachedFetch.cache<WorldScene>({ ttl: sceneCacheTtl, allowStaleOnFetchRejection: false })

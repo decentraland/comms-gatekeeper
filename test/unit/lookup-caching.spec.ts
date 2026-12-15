@@ -264,7 +264,7 @@ describe('when upstream lookups use short-lived shared caches', () => {
   })
 })
 
-describe('when parcel permissions have a longer TTL than owner checks', () => {
+describe.each([0, 300000])('when the configured parcel permissions TTL is %i ms', (ttl) => {
   let worlds: IWorldComponent
   let fetch: ReturnType<typeof createFetchMockedComponent>
   let address: string
@@ -279,7 +279,7 @@ describe('when parcel permissions have a longer TTL than owner checks', () => {
       requireString: jest.fn().mockResolvedValue('https://upstream'),
       getNumber: jest
         .fn()
-        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? 300000 : undefined))
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? ttl : undefined))
     })
     const logs = createLoggerMockedComponent()
     fetch = createFetchMockedComponent()
@@ -300,6 +300,15 @@ describe('when parcel permissions have a longer TTL than owner checks', () => {
     jest.advanceTimersByTime(2)
     await expect(worlds.hasWorldOwnerPermission(address, 'name.eth', { shortCache: true })).resolves.toBe(true)
     expect(fetch.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('should keep parcel lists cached past the world ownership limit', async () => {
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: ['1,2'] })))
+    await worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')
+    now += 30001
+    jest.advanceTimersByTime(2)
+    await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual(['1,2'])
+    expect(fetch.fetch).toHaveBeenCalledTimes(1)
   })
 
   describe('and the owner is malformed', () => {
