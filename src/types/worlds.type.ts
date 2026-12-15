@@ -102,7 +102,7 @@ export type AccessPermissionSetting =
   | AllowListPermissionSetting
 
 export type PermissionsOverWorld = {
-  owner: string
+  owner?: string
   permissions: {
     deployment: AllowListPermissionSetting
     access: AccessPermissionSetting

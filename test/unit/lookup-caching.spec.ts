@@ -239,7 +239,9 @@ describe('when upstream lookups use short-lived shared caches', () => {
     })
     describe('and the place is a world', () => {
       beforeEach(() => {
-        fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ elements: [{ name: 'name' }] })))
+        fetch.fetch.mockImplementation(
+          async () => new Response(JSON.stringify({ owner: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }))
+        )
       })
       it('should refresh name ownership after thirty seconds and bypass it for mutations', async () => {
         await worlds.hasWorldOwnerPermission('0xabc', 'name.eth', { shortCache: true })

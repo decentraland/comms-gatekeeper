@@ -159,16 +159,6 @@ export interface Name {
   price: string
 }
 
-export interface NamesResponse {
-  elements: Array<{
-    name: string
-    [key: string]: any
-  }>
-  totalAmount: number
-  pageNum: string
-  pageSize: string
-}
-
 export type RealmAuthMetadata = {
   hostname: string
   protocol: string

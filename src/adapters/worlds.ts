@@ -1,9 +1,8 @@
 import { ScenePermissionOptions } from '../types/scene-manager.type'
 import { STOP_COMPONENT } from '@well-known-components/interfaces'
 import { LRUCache } from 'lru-cache'
-import { IPFSv2, SceneParcels } from '@dcl/schemas'
-import { AppComponents, NamesResponse } from '../types'
-import { ensureSlashAtTheEnd } from '../logic/utils'
+import { EthAddress, IPFSv2, SceneParcels } from '@dcl/schemas'
+import { AppComponents } from '../types'
 import {
   IWorldComponent,
   PermissionsOverWorld,
@@ -21,10 +20,7 @@ export async function createWorldsComponent(
   const { config, cachedFetch, fetch, logs } = components
   const logger = logs.getLogger('world-component')
 
-  const [worldContentUrl, lambdasUrl] = await Promise.all([
-    config.requireString('WORLD_CONTENT_URL'),
-    config.requireString('LAMBDAS_URL')
-  ])
+  const worldContentUrl = await config.requireString('WORLD_CONTENT_URL')
 
   const sceneEntityMetadataCache = new LRUCache<string, WorldSceneEntityMetadata>({ max: 1000, ttl: 300000 })
   const requestTimeout = (await config.getNumber('WORLD_SCENE_REQUEST_TIMEOUT_MS')) ?? 5000
@@ -68,8 +64,6 @@ export async function createWorldsComponent(
       throw new ServiceUnavailableError('World scene verification is temporarily unavailable')
     }
   }
-  const namesCache = cachedFetch.cache<NamesResponse>()
-  const shortNamesCache = cachedFetch.cache<NamesResponse>({ ttl: 30000 })
 
   async function fetchWorldActionPermissions(
     worldName: string,
@@ -203,30 +197,17 @@ export async function createWorldsComponent(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<boolean> {
-    let nameToValidate = worldName.toLowerCase()
-
-    if (nameToValidate.endsWith('.dcl.eth')) {
-      nameToValidate = nameToValidate.slice(0, -8)
-    } else if (nameToValidate.endsWith('.eth')) {
-      nameToValidate = nameToValidate.slice(0, -4)
-    } else {
-      logger.info(`Invalid world name: ${worldName}, should end with .dcl.eth or .eth`)
+    if (!worldName.toLowerCase().endsWith('.eth')) {
       throw new InvalidRequestError(`Invalid world name: ${worldName}, should end with .dcl.eth or .eth`)
     }
 
-    const baseUrl = ensureSlashAtTheEnd(lambdasUrl)
-    if (!baseUrl) {
-      throw new Error('Lambdas URL is not set')
+    const permissions = await fetchWorldActionPermissions(worldName, options)
+    // A false negative would also remove the owner's protection from scene bans.
+    if (!permissions?.owner || !EthAddress.validate(permissions.owner)) {
+      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
     }
 
-    const namesResponse = await (options?.shortCache ? shortNamesCache : namesCache).fetch(
-      `${baseUrl}users/${encodeURIComponent(authAddress.toLowerCase())}/names`,
-      { forceRefresh: options?.skipCache }
-    )
-
-    if (!namesResponse?.elements?.length) return false
-
-    return namesResponse.elements.some((element) => element.name.toLowerCase() === nameToValidate)
+    return permissions.owner.toLowerCase() === authAddress.toLowerCase()
   }
 
   async function hasWorldStreamingPermission(
