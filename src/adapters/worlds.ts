@@ -28,11 +28,11 @@ export async function createWorldsComponent(
   const requestTimeout = (await config.getNumber('WORLD_SCENE_REQUEST_TIMEOUT_MS')) ?? 5000
   const sceneCacheTtl = (await config.getNumber('WORLD_SCENE_CACHE_TTL_MS')) ?? 5000
   const parcelPermissionsCacheTtl = (await config.getNumber('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS')) ?? 30000
-  // All readers share the ownership entry, including checks that protect owners from bans.
-  const permissionsTtl =
-    parcelPermissionsCacheTtl > 0
-      ? Math.min(parcelPermissionsCacheTtl, MAX_WORLD_PERMISSIONS_TTL_MS)
-      : MAX_WORLD_PERMISSIONS_TTL_MS
+  // lru-cache treats zero as no expiry, so revoked permissions could survive indefinitely.
+  if (!Number.isSafeInteger(parcelPermissionsCacheTtl) || parcelPermissionsCacheTtl <= 0) {
+    throw new Error('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS must be a positive integer')
+  }
+  const permissionsTtl = Math.min(parcelPermissionsCacheTtl, MAX_WORLD_PERMISSIONS_TTL_MS)
   if (permissionsTtl !== parcelPermissionsCacheTtl) {
     logger.info('World permissions cache TTL limited for owner checks', {
       parcelTtlMs: parcelPermissionsCacheTtl,

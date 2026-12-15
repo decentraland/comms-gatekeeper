@@ -264,7 +264,29 @@ describe('when upstream lookups use short-lived shared caches', () => {
   })
 })
 
-describe.each([0, 300000])('when the configured parcel permissions TTL is %i ms', (ttl) => {
+describe.each([0, -1, 0.5, Infinity, NaN])('when the parcel permission TTL is invalid (%s)', (ttl) => {
+  let dependencies: Parameters<typeof createWorldsComponent>[0]
+
+  beforeEach(async () => {
+    const config = createConfigMockedComponent({
+      requireString: jest.fn().mockResolvedValue('https://upstream'),
+      getNumber: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? ttl : undefined))
+    })
+    const logs = createLoggerMockedComponent()
+    const fetch = createFetchMockedComponent()
+    dependencies = { config, logs, fetch, cachedFetch: await cachedFetchComponent({ fetch, logs }) }
+  })
+
+  it('should reject the configuration before creating authorization caches', async () => {
+    await expect(createWorldsComponent(dependencies)).rejects.toThrow(
+      'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS must be a positive integer'
+    )
+  })
+})
+
+describe('when the configured parcel permissions TTL is five minutes', () => {
   let worlds: IWorldComponent
   let fetch: ReturnType<typeof createFetchMockedComponent>
   let address: string
@@ -279,7 +301,7 @@ describe.each([0, 300000])('when the configured parcel permissions TTL is %i ms'
       requireString: jest.fn().mockResolvedValue('https://upstream'),
       getNumber: jest
         .fn()
-        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? ttl : undefined))
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? 300000 : undefined))
     })
     const logs = createLoggerMockedComponent()
     fetch = createFetchMockedComponent()
@@ -309,6 +331,11 @@ describe.each([0, 300000])('when the configured parcel permissions TTL is %i ms'
     jest.advanceTimersByTime(2)
     await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual(['1,2'])
     expect(fetch.fetch).toHaveBeenCalledTimes(1)
+    now += 270000
+    jest.advanceTimersByTime(2)
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: [] })))
+    await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual([])
+    expect(fetch.fetch).toHaveBeenCalledTimes(2)
   })
 
   describe('and the owner is malformed', () => {
