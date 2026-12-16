@@ -1,7 +1,6 @@
 import { AppComponents, SceneAdmin } from '../types'
 import { ISceneAdmins } from '../types/scene.type'
 import { PlaceSummary } from '../types/places.type'
-import { PermissionType } from '../types/worlds.type'
 import { LandsParcelOperatorsResponse } from './lands'
 
 export async function createSceneAdminsComponent(
@@ -41,22 +40,20 @@ export async function createSceneAdminsComponent(
         extraAddresses.add(worldPermissions.owner.toLowerCase())
       }
 
-      try {
-        const [deploymentAddresses, streamingAddresses] = await Promise.all([
-          getWorldParcelPermissionAddresses(worldName, 'deployment', positions),
-          getWorldParcelPermissionAddresses(worldName, 'streaming', positions)
-        ])
-        for (const addr of deploymentAddresses) extraAddresses.add(addr.toLowerCase())
-        for (const addr of streamingAddresses) extraAddresses.add(addr.toLowerCase())
-      } catch {
-        if (worldPermissions?.permissions.deployment.type === PermissionType.AllowList) {
-          for (const wallet of worldPermissions.permissions.deployment.wallets) {
-            extraAddresses.add(wallet.toLowerCase())
-          }
+      const permissions = ['deployment', 'streaming'] as const
+      const results = await Promise.allSettled(
+        permissions.map((permission) => getWorldParcelPermissionAddresses(worldName, permission, positions))
+      )
+      for (const [index, result] of results.entries()) {
+        if (result.status === 'fulfilled') {
+          for (const address of result.value) extraAddresses.add(address.toLowerCase())
+          continue
         }
-        if (worldPermissions?.permissions.streaming.type === PermissionType.AllowList) {
-          for (const wallet of worldPermissions.permissions.streaming.wallets) {
-            extraAddresses.add(wallet.toLowerCase())
+
+        // The flat wallet lists also include grants on unrelated parcels.
+        for (const [address, grants] of Object.entries(worldPermissions?.summary ?? {})) {
+          if (grants.some((grant) => grant.permission === permissions[index] && grant.world_wide === true)) {
+            extraAddresses.add(address.toLowerCase())
           }
         }
       }

@@ -40,6 +40,8 @@ export async function createWorldsComponent(
       worldPermissionsTtlMs: permissionsTtl
     })
   }
+  type StoredGrants = Pick<PermissionsOverWorld, 'permissions'> & { owner_included: false }
+  const pendingGrants = new Map<string, Promise<StoredGrants | undefined>>()
   const freshOwners = new Map<string, Promise<string | null>>()
   const permissionsCache = cachedFetch.cache<PermissionsOverWorld>({
     ttl: permissionsTtl,
@@ -295,9 +297,15 @@ export async function createWorldsComponent(
       return await fetchWorldActionPermissions(worldName, options)
     } catch (error) {
       if (!(error instanceof ServiceUnavailableError)) throw error
-      const stored = await fetchWorldJson<Pick<PermissionsOverWorld, 'permissions'> & { owner_included: false }>(
-        `${permissionsUrl(worldName)}?include_owner=false`
-      )
+      const url = `${permissionsUrl(worldName)}?include_owner=false`
+      let pending = pendingGrants.get(url)
+      if (!pending || options?.skipCache) {
+        pending = fetchWorldJson<StoredGrants>(url).finally(() => {
+          if (pendingGrants.get(url) === pending) pendingGrants.delete(url)
+        })
+        pendingGrants.set(url, pending)
+      }
+      const stored = await pending
       if (stored?.owner_included !== false || !stored.permissions) throw error
       return { permissions: stored.permissions, ownerUnavailable: true }
     }

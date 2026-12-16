@@ -112,6 +112,16 @@ describe('worlds adapter', () => {
       )
     })
 
+    it('should share only in-flight fallback reads for the same world', async () => {
+      const checks = Array.from({ length: 10 }, (_, index) =>
+        worldsComponent.hasWorldAccessPermission('member', index % 2 ? 'name.eth' : 'Name.eth')
+      )
+      await expect(Promise.all(checks)).resolves.toEqual(Array(10).fill(true))
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(2)
+      await worldsComponent.hasWorldAccessPermission('member', 'name.eth')
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(4)
+    })
+
     it('should honor independent grants without caching them as ownership', async () => {
       await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).resolves.toBe(true)
       await expect(worldsComponent.hasWorldDeployPermission('builder', 'name.eth')).resolves.toBe(true)

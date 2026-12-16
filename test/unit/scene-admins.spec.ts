@@ -51,6 +51,12 @@ describe('SceneAdmins', () => {
         mockedComponents.sceneAdminManager.listActiveAdmins.mockResolvedValueOnce([mockAdmin])
         mockedComponents.worlds.fetchWorldActionPermissions.mockResolvedValue({
           owner: '0xowner1',
+          summary: {
+            '0xdeployer1': [{ permission: 'deployment', world_wide: true }],
+            '0xdeployer2': [{ permission: 'deployment', world_wide: false }],
+            '0xstreamer1': [{ permission: 'streaming', world_wide: true }],
+            '0xstreamer2': [{ permission: 'streaming', world_wide: false }]
+          },
           permissions: {
             deployment: { type: PermissionType.AllowList, wallets: ['0xdeployer1', '0xdeployer2'] },
             streaming: { type: PermissionType.AllowList, wallets: ['0xstreamer1', '0xstreamer2'] }
@@ -106,47 +112,33 @@ describe('SceneAdmins', () => {
         })
       })
 
-      describe('when the bulk parcel permissions endpoint fails', () => {
-        let result: any
-
-        beforeEach(async () => {
-          mockedComponents.worlds.getWorldParcelPermissionAddresses.mockRejectedValue(
-            new Error('Endpoint not available')
-          )
-
-          result = await sceneAdmins.getAdminsAndExtraAddresses(place)
+      describe('and both parcel lookups fail', () => {
+        beforeEach(() => {
+          mockedComponents.worlds.getWorldParcelPermissionAddresses.mockRejectedValue(new Error('Incomplete page'))
         })
 
-        it('should fall back to fetching world action permissions', () => {
-          expect(mockedComponents.worlds.fetchWorldActionPermissions).toHaveBeenCalledWith('test-world')
+        it('should include only explicit admins, the owner and confirmed world-wide grants', async () => {
+          const result = await sceneAdmins.getAdminsAndExtraAddresses(place)
+          expect(result.addresses).toEqual(new Set(['0xadmin1', '0xowner1', '0xdeployer1', '0xstreamer1']))
         })
 
-        it('should fetch the world action permissions only once', () => {
-          expect(mockedComponents.worlds.fetchWorldActionPermissions).toHaveBeenCalledTimes(1)
+        it('should ignore unscoped wallet lists when the summary is missing', async () => {
+          mockedComponents.worlds.fetchWorldActionPermissions.mockResolvedValueOnce({
+            owner: '0xowner1',
+            permissions: { deployment: { type: PermissionType.AllowList, wallets: ['0xdeployer2'] } }
+          })
+          const result = await sceneAdmins.getAdminsAndExtraAddresses(place)
+          expect(result.addresses).toEqual(new Set(['0xadmin1', '0xowner1']))
         })
+      })
 
-        it('should include all allow-listed deployment wallets in extraAddresses', () => {
-          expect(result.extraAddresses.has('0xdeployer1')).toBe(true)
-          expect(result.extraAddresses.has('0xdeployer2')).toBe(true)
-        })
-
-        it('should include all allow-listed streaming wallets in extraAddresses', () => {
-          expect(result.extraAddresses.has('0xstreamer1')).toBe(true)
-          expect(result.extraAddresses.has('0xstreamer2')).toBe(true)
-        })
-
-        it('should include the world owner in extraAddresses', () => {
-          expect(result.extraAddresses.has('0xowner1')).toBe(true)
-        })
-
-        it('should include all addresses in the combined addresses set', () => {
-          expect(result.addresses).toEqual(
-            new Set(
-              ['0xadmin1', '0xowner1', '0xdeployer1', '0xdeployer2', '0xstreamer1', '0xstreamer2'].map((a) =>
-                a.toLowerCase()
-              )
-            )
-          )
+      describe('and only the deployment lookup fails', () => {
+        it('should retain successful scene-specific streaming results', async () => {
+          mockedComponents.worlds.getWorldParcelPermissionAddresses
+            .mockRejectedValueOnce(new Error('Incomplete page'))
+            .mockResolvedValueOnce(['0xstreamer2'])
+          const result = await sceneAdmins.getAdminsAndExtraAddresses(place)
+          expect(result.addresses).toEqual(new Set(['0xadmin1', '0xowner1', '0xdeployer1', '0xstreamer2']))
         })
       })
     })
