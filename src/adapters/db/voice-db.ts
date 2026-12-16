@@ -453,12 +453,12 @@ export async function createVoiceDBComponent({
     return [...new Set(expiredResult.rows.map((row) => row.room_name))]
   }
 
-  function getIsConnectedQuery(now: number): string {
-    return `
-      status = '${VoiceChatUserStatus.Connected}'
-      OR (status = '${VoiceChatUserStatus.ConnectionInterrupted}' AND status_updated_at > ${now - VOICE_CHAT_CONNECTION_INTERRUPTED_TTL})
-      OR (status = '${VoiceChatUserStatus.NotConnected}' AND joined_at > ${now - VOICE_CHAT_INITIAL_CONNECTION_TTL})
-    `
+  function getIsConnectedQuery(now: number): ReturnType<typeof SQL> {
+    return SQL`(
+      status = ${VoiceChatUserStatus.Connected}
+      OR (status = ${VoiceChatUserStatus.ConnectionInterrupted} AND status_updated_at > ${now - VOICE_CHAT_CONNECTION_INTERRUPTED_TTL})
+      OR (status = ${VoiceChatUserStatus.NotConnected} AND joined_at > ${now - VOICE_CHAT_INITIAL_CONNECTION_TTL})
+    )`
   }
 
   async function getAllActiveCommunityVoiceChats(): Promise<

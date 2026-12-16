@@ -195,10 +195,27 @@ test('POST /private-voice-chat', ({ components, spyComponents }) => {
 
     describe('when the request is valid', () => {
       beforeEach(() => {
+        spyComponents.denyList.isDenylisted.mockResolvedValue(false)
         requestBody = {
           room_id: 'a-room-id',
           user_addresses: [validAddress1, validAddress2]
         }
+      })
+
+      describe.each([validAddress1, validAddress2])('and participant %s is denylisted', (address) => {
+        beforeEach(() => {
+          spyComponents.denyList.isDenylisted.mockImplementation(async (wallet) => wallet === address.toLowerCase())
+        })
+
+        it('should refuse the entire call before issuing credentials', async () => {
+          const response = await makeRequest(components.localFetch, '/private-voice-chat', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+            body: JSON.stringify(requestBody)
+          })
+          expect(response.status).toBe(403)
+          expect(spyComponents.livekit.generateCredentials).not.toHaveBeenCalled()
+        })
       })
 
       describe('and one of the users has an active platform ban', () => {

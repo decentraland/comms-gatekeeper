@@ -13,8 +13,7 @@ import { CommunityRole } from '../../src/types/social.type'
 import { CommunityVoiceChatAction } from '../../src/types/community-voice'
 import { IPublisherComponent } from '@dcl/sns-component'
 import { createPublisherMockedComponent } from '../mocks/publisher-mock'
-import { createUserModerationMockedComponent } from '../mocks/user-moderation-mock'
-import { makeBan } from './user-moderation/utils'
+import { createAccessGateMockedComponent } from '../mocks/access-gate-mock'
 import { ForbiddenError } from '../../src/types/errors'
 
 describe('Voice Logic Component', () => {
@@ -39,7 +38,7 @@ describe('Voice Logic Component', () => {
   let updateParticipantMetadataMock: jest.MockedFunction<ILivekitComponent['updateParticipantMetadata']>
   let logs: jest.Mocked<ILoggerComponent>
   let publisher: jest.Mocked<IPublisherComponent>
-  let userModeration: ReturnType<typeof createUserModerationMockedComponent>
+  let accessGate: ReturnType<typeof createAccessGateMockedComponent>
 
   beforeEach(() => {
     jest.resetAllMocks()
@@ -87,7 +86,7 @@ describe('Voice Logic Component', () => {
     const analytics = createAnalyticsMockedComponent()
     publisher = createPublisherMockedComponent()
 
-    userModeration = createUserModerationMockedComponent()
+    accessGate = createAccessGateMockedComponent()
 
     voiceComponent = createVoiceComponent({
       voiceDB,
@@ -95,7 +94,7 @@ describe('Voice Logic Component', () => {
       logs,
       analytics,
       publisher,
-      userModeration
+      accessGate
     })
   })
 
@@ -306,10 +305,10 @@ describe('Voice Logic Component', () => {
 
     describe('and the first participant has an active platform ban', () => {
       beforeEach(() => {
-        userModeration.getActiveBanForConnection.mockImplementation(async ({ address }) =>
+        accessGate.getAccessState.mockImplementation(async ({ address }) =>
           address === userAddresses[0]
-            ? { isBanned: true, ban: makeBan({ bannedAddress: address }) }
-            : { isBanned: false }
+            ? { isBanned: true, isDenylisted: false }
+            : { isBanned: false, isDenylisted: false }
         )
       })
 
@@ -338,10 +337,10 @@ describe('Voice Logic Component', () => {
 
     describe('and the second participant has an active platform ban', () => {
       beforeEach(() => {
-        userModeration.getActiveBanForConnection.mockImplementation(async ({ address }) =>
+        accessGate.getAccessState.mockImplementation(async ({ address }) =>
           address === userAddresses[1]
-            ? { isBanned: true, ban: makeBan({ bannedAddress: address }) }
-            : { isBanned: false }
+            ? { isBanned: true, isDenylisted: false }
+            : { isBanned: false, isDenylisted: false }
         )
       })
 
@@ -368,13 +367,13 @@ describe('Voice Logic Component', () => {
         ]
 
         generateCredentialsMock.mockResolvedValueOnce(mockCredentials[0]).mockResolvedValueOnce(mockCredentials[1])
-        userModeration.getActiveBanForConnection.mockResolvedValue({ isBanned: false })
+        accessGate.getAccessState.mockResolvedValue({ isBanned: false, isDenylisted: false })
       })
 
       it('should check the ban gate once per participant', async () => {
         await voiceComponent.getPrivateVoiceChatRoomCredentials(roomId, userAddresses)
 
-        expect(userModeration.getActiveBanForConnection).toHaveBeenCalledTimes(2)
+        expect(accessGate.getAccessState).toHaveBeenCalledTimes(2)
       })
     })
   })
