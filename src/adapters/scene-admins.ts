@@ -17,6 +17,7 @@ export async function createSceneAdminsComponent(
     admins: Set<SceneAdmin>
     extraAddresses: Set<string>
     addresses: Set<string>
+    partial?: boolean
   }> {
     const sceneAdminFilters = {
       place_id: place.id,
@@ -25,6 +26,7 @@ export async function createSceneAdminsComponent(
 
     const admins = await sceneAdminManager.listActiveAdmins(sceneAdminFilters)
 
+    let partial = false
     const extraAddresses = new Set<string>()
     let landActionPermissions: LandsParcelOperatorsResponse | undefined
 
@@ -50,6 +52,7 @@ export async function createSceneAdminsComponent(
           continue
         }
 
+        partial = true
         // The flat wallet lists also include grants on unrelated parcels.
         for (const [address, grants] of Object.entries(worldPermissions?.summary ?? {})) {
           if (grants.some((grant) => grant.permission === permissions[index] && grant.world_wide === true)) {
@@ -74,6 +77,7 @@ export async function createSceneAdminsComponent(
     }
 
     return {
+      ...(partial && { partial }),
       admins: new Set(admins),
       extraAddresses,
       addresses: new Set([...admins.map((admin) => admin.admin), ...extraAddresses])

@@ -138,6 +138,7 @@ describe('SceneAdmins', () => {
             .mockRejectedValueOnce(new Error('Incomplete page'))
             .mockResolvedValueOnce(['0xstreamer2'])
           const result = await sceneAdmins.getAdminsAndExtraAddresses(place)
+          expect(result.partial).toBe(true)
           expect(result.addresses).toEqual(new Set(['0xadmin1', '0xowner1', '0xdeployer1', '0xstreamer2']))
         })
       })

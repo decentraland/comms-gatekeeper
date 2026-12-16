@@ -10,5 +10,6 @@ export type ISceneAdmins = IBaseComponent & {
     admins: Set<SceneAdmin>
     extraAddresses: Set<string>
     addresses: Set<string>
+    partial?: boolean
   }>
 }

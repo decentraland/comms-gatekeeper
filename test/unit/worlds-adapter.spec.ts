@@ -96,6 +96,24 @@ describe('worlds adapter', () => {
     })
   })
 
+  describe('when the permissions read fails without an explicit HTTP 503', () => {
+    it.each([500, 502, 504])('should not retry HTTP %i', async (status) => {
+      mockFetch.fetch.mockResolvedValueOnce(new Response('', { status }))
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(1)
+    })
+
+    it('should not start a second request after a timeout', async () => {
+      mockFetch.fetch.mockRejectedValueOnce(new DOMException('Timeout', 'TimeoutError'))
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(1)
+    })
+  })
+
   describe('when the ownership provider is unavailable', () => {
     beforeEach(() => {
       mockFetch.fetch.mockImplementation(async (url: string) =>
@@ -110,6 +128,42 @@ describe('worlds adapter', () => {
             })
           : new Response('', { status: 503 })
       )
+    })
+
+    it('should reject a fallback without an explicit owner omission marker', async () => {
+      mockFetch.fetch
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ permissions: { access: { type: 'unrestricted' } } }))
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).rejects.toMatchObject({
+        upstreamStatus: 503
+      })
+    })
+
+    it.each([404, 500])('should propagate unavailability if the fallback returns HTTP %i', async (status) => {
+      mockFetch.fetch
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(new Response('', { status }))
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).resolves.toBe(true)
+    })
+
+    it('should deny deployment and streaming to non-grantees', async () => {
+      await expect(worldsComponent.hasWorldDeployPermission('other', 'name.eth')).resolves.toBe(false)
+      await expect(worldsComponent.hasWorldStreamingPermission('other', 'name.eth')).resolves.toBe(false)
+    })
+
+    it('should retry a rejected fresh owner lookup', async () => {
+      const owner = '0x' + '1'.repeat(40)
+      mockFetch.fetch
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(Response.json({ owner }))
+      await expect(worldsComponent.hasWorldOwnerPermission(owner, 'name.eth', { skipCache: true })).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      await expect(worldsComponent.hasWorldOwnerPermission(owner, 'name.eth', { skipCache: true })).resolves.toBe(true)
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(2)
     })
 
     it('should share only in-flight fallback reads for the same world', async () => {

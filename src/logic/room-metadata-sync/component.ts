@@ -2,7 +2,7 @@ import { Room } from 'livekit-server-sdk'
 import { RoomType } from '@dcl/schemas'
 import { AppComponents } from '../../types'
 import { PlaceAttributes } from '../../types/places.type'
-import { InvalidRequestError, PlaceNotFoundError } from '../../types/errors'
+import { InvalidRequestError, PlaceNotFoundError, ServiceUnavailableError } from '../../types/errors'
 import { isErrorWithMessage } from '../errors'
 import { IRoomMetadataSyncComponent } from './types'
 
@@ -30,29 +30,35 @@ export function createRoomMetadataSyncComponent(
     return `${WEBHOOK_REFRESH_CACHE_KEY_PREFIX}${roomName}`
   }
 
+  async function writeRoomMetadata(place: PlaceAttributes, roomName: string): Promise<void> {
+    // Land-lease only applies to Genesis City scenes; skip the lookup for worlds.
+    // `lands.getLeaseHoldersForParcels` handles its own errors and returns [] on
+    // failure, so a flaky lease service won't poison this Promise.all and drop
+    // bans/admins from the metadata write.
+    const leaseLookup = place.world ? Promise.resolve<string[]>([]) : lands.getLeaseHoldersForParcels(place.positions)
+    const [bannedAddresses, { addresses, partial }, leaseAddresses] = await Promise.all([
+      sceneBanManager.listBannedAddresses(place.id),
+      sceneAdmins.getAdminsAndExtraAddresses(place),
+      leaseLookup
+    ])
+
+    if (partial) throw new ServiceUnavailableError('Incomplete scene admin list')
+
+    const sceneAdminsArray = Array.from(new Set([...addresses, ...leaseAddresses]))
+
+    await livekit.updateRoomMetadata(roomName, {
+      bannedAddresses,
+      sceneAdmins: sceneAdminsArray
+    })
+
+    logger.debug(
+      `Updated room metadata for ${roomName}: ${bannedAddresses.length} bans, ${sceneAdminsArray.length} admins`
+    )
+  }
+
   async function refreshRoomMetadata(place: PlaceAttributes, roomName: string): Promise<void> {
     try {
-      // Land-lease only applies to Genesis City scenes; skip the lookup for worlds.
-      // `lands.getLeaseHoldersForParcels` handles its own errors and returns [] on
-      // failure, so a flaky lease service won't poison this Promise.all and drop
-      // bans/admins from the metadata write.
-      const leaseLookup = place.world ? Promise.resolve<string[]>([]) : lands.getLeaseHoldersForParcels(place.positions)
-      const [bannedAddresses, { addresses }, leaseAddresses] = await Promise.all([
-        sceneBanManager.listBannedAddresses(place.id),
-        sceneAdmins.getAdminsAndExtraAddresses(place),
-        leaseLookup
-      ])
-
-      const sceneAdminsArray = Array.from(new Set([...addresses, ...leaseAddresses]))
-
-      await livekit.updateRoomMetadata(roomName, {
-        bannedAddresses,
-        sceneAdmins: sceneAdminsArray
-      })
-
-      logger.debug(
-        `Updated room metadata for ${roomName}: ${bannedAddresses.length} bans, ${sceneAdminsArray.length} admins`
-      )
+      await writeRoomMetadata(place, roomName)
     } catch (error) {
       logger.warn(
         `Failed to update room metadata for place ${place.id}: ${
@@ -113,7 +119,7 @@ export function createRoomMetadataSyncComponent(
         place = await places.getPlaceBySceneId(sceneId, undefined, undefined, { allowPreviousDeployment: true })
       }
 
-      await refreshRoomMetadata(place, room.name)
+      await writeRoomMetadata(place, room.name)
     } catch (error) {
       if (error instanceof InvalidRequestError || error instanceof PlaceNotFoundError) {
         // A legacy or retired room cannot be mapped safely. Keep the cooldown and

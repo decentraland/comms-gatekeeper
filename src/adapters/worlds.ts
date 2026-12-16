@@ -296,7 +296,7 @@ export async function createWorldsComponent(
     try {
       return await fetchWorldActionPermissions(worldName, options)
     } catch (error) {
-      if (!(error instanceof ServiceUnavailableError)) throw error
+      if (!(error instanceof ServiceUnavailableError) || error.upstreamStatus !== 503) throw error
       const url = `${permissionsUrl(worldName)}?include_owner=false`
       let pending = pendingGrants.get(url)
       if (!pending || options?.skipCache) {
