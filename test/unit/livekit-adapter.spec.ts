@@ -365,6 +365,44 @@ describe('when getting a world scene room name', () => {
   })
 })
 
+describe.each(['', '  ', ' main', 'main ', 'ma\u200bin', 'a:b', 'a\nb', 'a\u0000b', 'a\u007fb'])(
+  'when a scene room component is invalid (%j)',
+  (part) => {
+    it('should reject the realm name', () => {
+      expect(() => livekitComponent.getSceneRoomName(part, 'scene')).toThrow('Invalid realm name')
+    })
+
+    it('should reject the scene ID', () => {
+      expect(() => livekitComponent.getSceneRoomName('main', part)).toThrow('Invalid scene ID')
+    })
+  }
+)
+
+describe.each(['main', 'main:', ':id', 'main:id:', 'main:id:extra', 'ma\nin:id', 'main:i\td'])(
+  'when a stored scene room has malformed components (%j)',
+  (suffix) => {
+    it('should return unknown without any scene or realm metadata', () => {
+      expect(livekitComponent.getRoomMetadataFromRoomName(`scene-${suffix}`)).toEqual({ roomType: RoomType.UNKNOWN })
+    })
+  }
+)
+
+describe.each([
+  ['main', 'bafkreiscene'],
+  ['LocalPreview', 'b64-preview-scene'],
+  ['Realm_2.test', 'scene-id']
+])('when building a room for %s and %s', (realmName, sceneId) => {
+  it('should preserve both identifiers on parsing', () => {
+    expect(livekitComponent.getRoomMetadataFromRoomName(livekitComponent.getSceneRoomName(realmName, sceneId))).toEqual(
+      {
+        roomType: RoomType.SCENE,
+        realmName,
+        sceneId
+      }
+    )
+  })
+})
+
 describe('when getting a scene room name', () => {
   it('should return scene room name with prefix', () => {
     const realmName = 'test-realm'
@@ -1077,6 +1115,31 @@ describe('when getting an island room name', () => {
   })
 })
 
+describe('when the scene prefix is empty and world prefixes overlap', () => {
+  let component: ILivekitComponent
+
+  beforeEach(async () => {
+    component = await buildLivekitComponent({ SCENE_ROOM_PREFIX: '', WORLD_ROOM_PREFIX: 'world-env-scene-room-' })
+  })
+
+  it('should keep the full ENS name in a world-wide room', () => {
+    expect(component.getRoomMetadataFromRoomName(component.getWorldRoomName('scene-room-my-world.eth'))).toEqual({
+      roomType: RoomType.WORLD,
+      worldName: 'scene-room-my-world.eth'
+    })
+  })
+
+  it('should keep the full ENS name and entity in a world scene', () => {
+    expect(
+      component.getRoomMetadataFromRoomName(component.getWorldSceneRoomName('scene-room-my-world.eth', 'bafkscene'))
+    ).toEqual({
+      roomType: RoomType.WORLD,
+      worldName: 'scene-room-my-world.eth',
+      sceneId: 'bafkscene'
+    })
+  })
+})
+
 describe('when parsing room metadata for an island room', () => {
   describe('and the scene and world prefixes are empty', () => {
     let componentWithEmptyPrefixes: ILivekitComponent
@@ -1099,6 +1162,27 @@ describe('when parsing room metadata for an island room', () => {
       })
     })
 
+    it('should preserve a community voice room', () => {
+      expect(componentWithEmptyPrefixes.getRoomMetadataFromRoomName('voice-chat-community-abc')).toEqual({
+        roomType: RoomType.COMMUNITY_VOICE_CHAT,
+        communityId: 'abc'
+      })
+    })
+
+    it('should recognize an unprefixed world scene', () => {
+      expect(componentWithEmptyPrefixes.getRoomMetadataFromRoomName('my-world.eth-bafkscene')).toEqual({
+        roomType: RoomType.WORLD,
+        worldName: 'my-world.eth',
+        sceneId: 'bafkscene'
+      })
+    })
+
+    it('should reject malformed scenes even without prefixes', () => {
+      expect(componentWithEmptyPrefixes.getRoomMetadataFromRoomName('realm:id:extra')).toEqual({
+        roomType: RoomType.UNKNOWN
+      })
+    })
+
     it('should still classify a scene room as SCENE', () => {
       expect(componentWithEmptyPrefixes.getRoomMetadataFromRoomName('my-realm:bafkscene')).toEqual({
         realmName: 'my-realm',
@@ -1109,10 +1193,6 @@ describe('when parsing room metadata for an island room', () => {
   })
 
   describe('and the scene and world prefixes are realistic (non-empty), as in the shared test setup', () => {
-    // Not exercised under empty prefixes: with SCENE_ROOM_PREFIX === '', roomName.startsWith('')
-    // is unconditionally true, so the (out-of-scope, unguarded) scene branch would intercept this
-    // room before the community-voice branch is ever reached, regardless of where the island
-    // branch sits. That pre-existing gap is not something this change touches or fixes.
     it('should still classify a community voice room as COMMUNITY_VOICE_CHAT', () => {
       expect(livekitComponent.getRoomMetadataFromRoomName('voice-chat-community-abc')).toEqual({
         communityId: 'abc',

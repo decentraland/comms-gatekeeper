@@ -35,7 +35,7 @@ export async function listSceneStreamAccessHandler(
     parcel,
     realm: { hostname, serverName },
     deviceIdentifier
-  } = await validate(ctx)
+  } = await validate(ctx, 'place')
   const isWorld = !!hostname?.includes('worlds-content-server')
 
   // Before the admin check: this returns a streaming key, and validateStreamerToken honours a key

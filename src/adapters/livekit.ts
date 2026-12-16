@@ -13,6 +13,7 @@ import {
 } from 'livekit-server-sdk'
 import { createHmac } from 'crypto'
 import { RoomType } from '@dcl/schemas'
+import { isSceneRoomPart, validateSceneRoomPart } from '../logic/scene-room'
 import { AppComponents, Permissions } from '../types'
 import {
   GetRoomNameParams,
@@ -241,6 +242,8 @@ export async function createLivekitComponent(
   }
 
   function getSceneRoomName(realmName: string, sceneId: string): string {
+    validateSceneRoomPart(realmName, 'realm name')
+    validateSceneRoomPart(sceneId, 'scene ID')
     return `${sceneRoomPrefix}${realmName}:${sceneId}`
   }
 
@@ -281,14 +284,27 @@ export async function createLivekitComponent(
     }
 
     // Scene room: {sceneRoomPrefix}{realmName}:{sceneId}
-    if (roomName.startsWith(sceneRoomPrefix)) {
-      const [realmName, sceneId] = roomName.replace(sceneRoomPrefix, '').split(':')
+    if (sceneRoomPrefix ? roomName.startsWith(sceneRoomPrefix) : roomName.includes(':')) {
+      const parts = roomName.slice(sceneRoomPrefix.length).split(':')
+      const [realmName, sceneId] = parts
+      if (parts.length !== 2 || !isSceneRoomPart(realmName) || !isSceneRoomPart(sceneId)) {
+        return { roomType: RoomType.UNKNOWN }
+      }
       return { realmName, sceneId, roomType: RoomType.SCENE }
     }
 
-    // World scene room: {worldRoomPrefix}{worldName}-{sceneId}
-    if (roomName.startsWith(worldRoomPrefix)) {
-      const parts = roomName.replace(worldRoomPrefix, '')
+    // A bare ENS name may itself start with the suffix of the longer world-scene prefix.
+    // Current world scene rooms end in an entity ID, never in .eth.
+    if (commsRoomPrefix && roomName.startsWith(commsRoomPrefix) && roomName.endsWith('.eth')) {
+      return { worldName: roomName.slice(commsRoomPrefix.length), roomType: RoomType.WORLD }
+    }
+
+    // With no world prefix, recognize only the explicit ENS shapes, not arbitrary voice rooms.
+    if (worldRoomPrefix ? roomName.startsWith(worldRoomPrefix) : /\.eth(?:-[a-zA-Z0-9]+)?$/.test(roomName)) {
+      const parts = roomName.slice(worldRoomPrefix.length)
+      if (parts.endsWith('.eth')) {
+        return { worldName: parts, roomType: RoomType.WORLD }
+      }
       const lastDashIndex = parts.lastIndexOf('-')
       if (lastDashIndex !== -1) {
         const worldName = parts.substring(0, lastDashIndex)

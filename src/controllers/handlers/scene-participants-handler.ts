@@ -1,4 +1,5 @@
 import { IHttpServerComponent } from '@dcl/core-commons'
+import { validateSceneRoomPart } from '../../logic/scene-room'
 import { HandlerContextWithPath } from '../../types'
 import { InvalidRequestError } from '../../types/errors'
 
@@ -30,22 +31,28 @@ export type SceneParticipantsResponse = {
  * @throws An invalid request error when the room query is ambiguous or incomplete.
  */
 export async function getSceneParticipantsHandler(
-  context: HandlerContextWithPath<'sceneParticipants', '/scene-participants'>
+  context: HandlerContextWithPath<'sceneParticipants' | 'livekit', '/scene-participants'>
 ): Promise<IHttpServerComponent.IResponse> {
-  const { sceneParticipants } = context.components
+  const { sceneParticipants, livekit } = context.components
   const { url } = context
 
   const pointer = url.searchParams.get('pointer')
   const sceneId = url.searchParams.get('scene_id')
   let realmName = url.searchParams.get('realm_name')
 
-  if (sceneId !== null && (!realmName || pointer !== null || !/^[a-zA-Z0-9]{1,128}$/.test(sceneId))) {
-    throw new InvalidRequestError('A valid scene_id requires realm_name without pointer')
-  }
-
-  // Retrocompatibility: if pointer is provided without realm_name, default to "main"
   if (pointer && !realmName) {
     realmName = 'main'
+  }
+
+  if (realmName !== null) {
+    validateSceneRoomPart(realmName, 'realm name')
+  }
+
+  if (sceneId !== null) {
+    const previewId = livekit.isPreviewRealmName(realmName ?? undefined) && /^b64-[a-zA-Z0-9+/_-]+={0,2}$/.test(sceneId)
+    if (!realmName || pointer !== null || sceneId.length > 128 || (!previewId && !/^[a-zA-Z0-9]+$/.test(sceneId))) {
+      throw new InvalidRequestError('A valid scene_id requires realm_name without pointer')
+    }
   }
 
   if (!pointer && !realmName) {

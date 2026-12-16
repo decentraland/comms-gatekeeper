@@ -4,6 +4,15 @@ import { UnauthorizedError } from '../types/errors'
 import { PlaceAttributes } from '../types/places.type'
 import { NotificationStreamingType } from '../types/notification.type'
 import { StreamingMetadata } from '../types/notification.type'
+import { validateSceneRoomPart } from './scene-room'
+
+function validateRoomMetadata(realmName: unknown, sceneId: unknown): void {
+  validateSceneRoomPart(realmName, 'realm name')
+  // Some signed operations only need the realm. Handlers that require a scene check its presence.
+  if (sceneId !== undefined && sceneId !== null) {
+    validateSceneRoomPart(sceneId, 'scene ID')
+  }
+}
 
 //TODO: inject the URL through definitions
 const METADATA_IMAGE_URL = 'https://assets-cdn.decentraland.org/streaming/streaming-notification.png'
@@ -52,6 +61,8 @@ export async function oldValidate<T extends string>(
     throw new UnauthorizedError('Access denied, invalid signed-fetch request, no realmName')
   }
 
+  validateRoomMetadata(realmName, sceneId)
+
   // Lowercase so LiveKit participant identities are canonical and case-sensitive
   // ops (removeParticipant, ban lookups) match regardless of client-side casing.
   const identity = verification.auth.toLowerCase()
@@ -66,7 +77,8 @@ export async function oldValidate<T extends string>(
 }
 
 export async function validate<T extends string>(
-  context: HandlerContextWithPath<'fetch' | 'config', T>
+  context: HandlerContextWithPath<'fetch' | 'config', T>,
+  target: 'room' | 'place' = 'room'
 ): Promise<Omit<AuthData, 'realmName'>> {
   const { config, fetch } = context.components
 
@@ -90,6 +102,13 @@ export async function validate<T extends string>(
     throw new UnauthorizedError('Access denied, invalid signed-fetch request, no realm')
   }
 
+  const isWorld = !!realm.hostname?.includes('worlds-content-server')
+  // Place-only requests select Genesis City land by parcel, even on unnamed custom realms.
+  if (target === 'room') {
+    validateRoomMetadata(realm.serverName, sceneId)
+  } else if (isWorld) {
+    validateSceneRoomPart(realm.serverName, 'realm name')
+  }
   const identity = verification.auth.toLowerCase()
 
   return {
@@ -97,7 +116,7 @@ export async function validate<T extends string>(
     sceneId,
     parcel,
     realm,
-    isWorld: !!realm.hostname?.includes('worlds-content-server'),
+    isWorld,
     deviceIdentifier
   }
 }

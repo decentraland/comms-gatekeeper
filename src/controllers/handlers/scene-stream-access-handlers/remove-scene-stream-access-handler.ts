@@ -36,7 +36,7 @@ export async function removeSceneStreamAccessHandler(
   const {
     parcel,
     realm: { hostname, serverName }
-  } = await validate(ctx)
+  } = await validate(ctx, 'place')
   const isWorld = !!hostname?.includes('worlds-content-server')
 
   if (!parcel) throw new InvalidRequestError('A parcel is required')

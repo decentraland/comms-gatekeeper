@@ -41,6 +41,31 @@ test('POST /livekit-webhook', ({ components, spyComponents }) => {
     spyComponents.publisher.publishMessages.mockRestore()
   })
 
+  describe.each(['participant_joined', 'participant_left'] as const)(
+    'when %s refers to a malformed scene room',
+    (event) => {
+      beforeEach(async () => {
+        webhookEvent.event = event
+        webhookEvent.room.name = (await components.config.requireString('SCENE_ROOM_PREFIX')) + 'realm:id:extra'
+        webhookEvent.participant.disconnectReason = DisconnectReason.CLIENT_INITIATED
+        spyComponents.roomMetadataSync.updateRoomMetadataForRoom.mockRestore()
+        spyComponents.livekit.updateRoomMetadata.mockResolvedValue(undefined)
+      })
+
+      it('should acknowledge the webhook without publishing attendance or resolving scene metadata', async () => {
+        const response = await makeRequest(components.localFetch, '/livekit-webhook', {
+          method: 'POST',
+          headers: { Authorization: 'Bearer aToken', 'Content-Type': 'application/json' },
+          body: 'aBody'
+        })
+        expect(response.status).toBe(200)
+        expect(spyComponents.publisher.publishMessages).not.toHaveBeenCalled()
+        expect(spyComponents.places.getPlaceBySceneId).not.toHaveBeenCalled()
+        expect(spyComponents.livekit.updateRoomMetadata).not.toHaveBeenCalled()
+      })
+    }
+  )
+
   describe('when the event is a participant left event', () => {
     beforeEach(() => {
       webhookEvent.event = 'participant_left'
