@@ -57,6 +57,87 @@ describe('worlds adapter', () => {
     })
   })
 
+  describe('when an ordinary permission read overlaps fresh ownership checks', () => {
+    let release: (value: Response) => void
+    let pending: Promise<boolean>
+    let owner: string
+    let fresh: boolean[]
+
+    beforeEach(async () => {
+      owner = '0x' + '1'.repeat(40)
+      mockFetch.fetch
+        .mockReturnValueOnce(
+          new Promise<Response>((resolve) => {
+            release = resolve
+          })
+        )
+        .mockResolvedValueOnce(Response.json({ owner }))
+        .mockResolvedValueOnce(Response.json({ owner }))
+      pending = worldsComponent.hasWorldAccessPermission(owner, 'name.eth')
+      fresh = await Promise.all([
+        worldsComponent.hasWorldOwnerPermission(owner, 'Name.eth', { skipCache: true }),
+        worldsComponent.hasWorldOwnerPermission('other', 'name.eth', { skipCache: true })
+      ])
+      release(Response.json({ permissions: { access: { type: 'unrestricted' } } }))
+    })
+
+    it('should finish the pending read without caching the detached response', async () => {
+      await expect(pending).resolves.toBe(true)
+      await expect(worldsComponent.hasWorldOwnerPermission(owner, 'name.eth')).resolves.toBe(true)
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(3)
+    })
+
+    it('should share only concurrent requests and compare caller addresses separately', async () => {
+      await pending
+      expect(fresh).toEqual([true, false])
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(2)
+      await worldsComponent.hasWorldOwnerPermission(owner, 'name.eth', { skipCache: true })
+      expect(mockFetch.fetch).toHaveBeenCalledTimes(3)
+    })
+  })
+
+  describe('when the ownership provider is unavailable', () => {
+    beforeEach(() => {
+      mockFetch.fetch.mockImplementation(async (url: string) =>
+        url.endsWith('?include_owner=false')
+          ? Response.json({
+              owner_included: false,
+              permissions: {
+                access: { type: 'allow-list', wallets: ['member'] },
+                streaming: { type: 'allow-list', wallets: ['streamer'] },
+                deployment: { type: 'allow-list', wallets: ['builder'] }
+              }
+            })
+          : new Response('', { status: 503 })
+      )
+    })
+
+    it('should honor independent grants without caching them as ownership', async () => {
+      await expect(worldsComponent.hasWorldAccessPermission('member', 'name.eth')).resolves.toBe(true)
+      await expect(worldsComponent.hasWorldDeployPermission('builder', 'name.eth')).resolves.toBe(true)
+      await expect(worldsComponent.hasWorldStreamingPermission('streamer', 'name.eth')).resolves.toBe(true)
+      await expect(worldsComponent.hasWorldOwnerPermission('member', 'name.eth')).rejects.toThrow(
+        ServiceUnavailableError
+      )
+    })
+
+    it('should preserve uncertainty for a restricted world without a matching grant', async () => {
+      await expect(worldsComponent.hasWorldAccessPermission('other', 'name.eth')).rejects.toThrow(
+        ServiceUnavailableError
+      )
+    })
+
+    it('should allow unrestricted access independently of ownership', async () => {
+      mockFetch.fetch.mockResolvedValueOnce(new Response('', { status: 503 })).mockResolvedValueOnce(
+        Response.json({
+          owner_included: false,
+          permissions: { access: { type: 'unrestricted' } }
+        })
+      )
+      await expect(worldsComponent.hasWorldAccessPermission('other', 'name.eth')).resolves.toBe(true)
+    })
+  })
+
   describe.each([401, 404])('when fresh ownership returns HTTP %i', (status) => {
     beforeEach(() => {
       mockFetch.fetch.mockResolvedValueOnce(new Response('sensitive', { status }))
@@ -626,6 +707,48 @@ describe('worlds adapter', () => {
     const address = '0xabc123'
     const permissionName = 'streaming'
 
+    describe('and a grant spans several pages', () => {
+      let first: string[]
+      beforeEach(() => {
+        first = Array.from({ length: 100 }, (_, i) => i + ',0')
+        mockFetch.fetch.mockResolvedValueOnce(Response.json({ total: 101, parcels: first }))
+      })
+
+      it('should return and cache all pages, including the last parcel', async () => {
+        mockFetch.fetch.mockResolvedValueOnce(Response.json({ total: 101, parcels: ['100,0'] }))
+        await expect(worldsComponent.getWorldParcelPermissions(address, worldName, permissionName)).resolves.toEqual([
+          ...first,
+          '100,0'
+        ])
+        await expect(
+          worldsComponent.getWorldParcelPermissions(address, worldName, permissionName)
+        ).resolves.toHaveLength(101)
+        expect(mockFetch.fetch).toHaveBeenCalledTimes(2)
+        expect(mockFetch.fetch).toHaveBeenLastCalledWith(expect.stringContaining('?offset=100'), expect.any(Object))
+      })
+
+      describe.each([
+        { total: 101, parcels: [] },
+        { total: 101, parcels: ['0,0'] },
+        { total: 102, parcels: ['100,0'] }
+      ])('and the next page is inconsistent (%j)', (page) => {
+        beforeEach(() => {
+          mockFetch.fetch
+            .mockResolvedValueOnce(Response.json(page))
+            .mockResolvedValueOnce(Response.json({ total: 0, parcels: [] }))
+        })
+
+        it('should reject the incomplete list and retry on the next request', async () => {
+          await expect(worldsComponent.getWorldParcelPermissions(address, worldName, permissionName)).rejects.toThrow(
+            ServiceUnavailableError
+          )
+          await expect(worldsComponent.getWorldParcelPermissions(address, worldName, permissionName)).resolves.toEqual(
+            []
+          )
+        })
+      })
+    })
+
     describe('and the request is successful', () => {
       describe('and the response includes parcels', () => {
         let result: string[] | undefined
@@ -643,7 +766,8 @@ describe('worlds adapter', () => {
 
         it('should return the parcels from the response', () => {
           expect(mockFetch.fetch).toHaveBeenCalledWith(
-            `${worldContentUrl}/world/${worldName}/permissions/${permissionName}/address/${address.toLowerCase()}/parcels`
+            `${worldContentUrl}/world/${worldName}/permissions/${permissionName}/address/${address.toLowerCase()}/parcels`,
+            expect.objectContaining({ signal: expect.any(AbortSignal) })
           )
           expect(result).toEqual(['0,0', '0,1'])
         })
@@ -708,7 +832,7 @@ describe('worlds adapter', () => {
 
       it('should throw an error with the HTTP status', async () => {
         await expect(worldsComponent.getWorldParcelPermissions(address, worldName, permissionName)).rejects.toThrow(
-          'Error getting '
+          'Failed to fetch permission parcels: HTTP 500'
         )
       })
     })
@@ -728,7 +852,8 @@ describe('worlds adapter', () => {
 
       it('should lowercase world name and address in the URL', () => {
         expect(mockFetch.fetch).toHaveBeenCalledWith(
-          `${worldContentUrl}/world/${uppercaseWorldName.toLowerCase()}/permissions/${permissionName}/address/${uppercaseAddress.toLowerCase()}/parcels`
+          `${worldContentUrl}/world/${uppercaseWorldName.toLowerCase()}/permissions/${permissionName}/address/${uppercaseAddress.toLowerCase()}/parcels`,
+          expect.objectContaining({ signal: expect.any(AbortSignal) })
         )
       })
     })
@@ -772,6 +897,7 @@ describe('worlds adapter', () => {
           `${worldContentUrl}/world/${worldName}/permissions/${permissionName}/parcels`,
           {
             method: 'POST',
+            signal: expect.any(AbortSignal),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ parcels })
           }
@@ -780,6 +906,24 @@ describe('worlds adapter', () => {
 
       it('should return the addresses from the response', () => {
         expect(result).toEqual(['0xaddr1', '0xaddr2'])
+      })
+    })
+
+    describe('and addresses span two pages', () => {
+      beforeEach(() => {
+        mockFetch.fetch
+          .mockResolvedValueOnce(Response.json({ total: 2, addresses: ['first'] }))
+          .mockResolvedValueOnce(Response.json({ total: 2, addresses: ['second'] }))
+      })
+
+      it('should retain the POST filter on subsequent pages', async () => {
+        await expect(
+          worldsComponent.getWorldParcelPermissionAddresses(worldName, permissionName, parcels)
+        ).resolves.toEqual(['first', 'second'])
+        expect(mockFetch.fetch).toHaveBeenLastCalledWith(
+          expect.stringContaining('?offset=1'),
+          expect.objectContaining({ method: 'POST', body: JSON.stringify({ parcels }) })
+        )
       })
     })
 
@@ -811,7 +955,7 @@ describe('worlds adapter', () => {
       it('should throw an error with the HTTP status', async () => {
         await expect(
           worldsComponent.getWorldParcelPermissionAddresses(worldName, permissionName, parcels)
-        ).rejects.toThrow('Failed to fetch parcel permission addresses: HTTP 500')
+        ).rejects.toThrow('Failed to fetch permission addresses: HTTP 500')
       })
     })
 

@@ -127,7 +127,7 @@ describe('when upstream lookups use short-lived shared caches', () => {
 
   describe('and world parcel permissions are requested', () => {
     beforeEach(() => {
-      fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ parcels: ['1,2'] })))
+      fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ total: 1, parcels: ['1,2'] })))
     })
 
     it('should deduplicate the same permission but separate addresses and permission types', async () => {
@@ -147,7 +147,7 @@ describe('when upstream lookups use short-lived shared caches', () => {
 
   describe('and the same set of parcels is used to list permission addresses', () => {
     beforeEach(() => {
-      fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ addresses: ['0xabc'] })))
+      fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ total: 1, addresses: ['0xabc'] })))
     })
 
     it('should share the POST lookup irrespective of parcel order', async () => {
@@ -207,7 +207,7 @@ describe('when upstream lookups use short-lived shared caches', () => {
   describe('and a collaborator is revoked before the permission cache expires', () => {
     beforeEach(() => {
       fetch.fetch
-        .mockResolvedValueOnce(new Response(JSON.stringify({ parcels: ['1,2'] })))
+        .mockResolvedValueOnce(new Response(JSON.stringify({ total: 1, parcels: ['1,2'] })))
         .mockResolvedValueOnce(new Response('', { status: 404 }))
     })
     it('should observe the revocation immediately for a lasting-grant permission check', async () => {
@@ -360,7 +360,7 @@ describe('when the configured parcel permissions TTL is five minutes', () => {
   })
 
   it('should keep parcel lists cached past the world ownership limit', async () => {
-    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: ['1,2'] })))
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ total: 1, parcels: ['1,2'] })))
     await worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')
     now += 30001
     jest.advanceTimersByTime(2)
@@ -368,7 +368,7 @@ describe('when the configured parcel permissions TTL is five minutes', () => {
     expect(fetch.fetch).toHaveBeenCalledTimes(1)
     now += 270000
     jest.advanceTimersByTime(2)
-    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: [] })))
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ total: 0, parcels: [] })))
     await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual([])
     expect(fetch.fetch).toHaveBeenCalledTimes(2)
   })

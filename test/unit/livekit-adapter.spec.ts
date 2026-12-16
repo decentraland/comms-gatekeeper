@@ -1,3 +1,4 @@
+import { worldRooms } from '../fixtures/world-rooms'
 import { IngressState_Status } from '@livekit/protocol'
 import {
   RoomServiceClient,
@@ -1122,21 +1123,10 @@ describe('when the scene prefix is empty and world prefixes overlap', () => {
     component = await buildLivekitComponent({ SCENE_ROOM_PREFIX: '', WORLD_ROOM_PREFIX: 'world-env-scene-room-' })
   })
 
-  it('should keep the full ENS name in a world-wide room', () => {
-    expect(component.getRoomMetadataFromRoomName(component.getWorldRoomName('scene-room-my-world.eth'))).toEqual({
-      roomType: RoomType.WORLD,
-      worldName: 'scene-room-my-world.eth'
-    })
-  })
-
-  it('should keep the full ENS name and entity in a world scene', () => {
-    expect(
-      component.getRoomMetadataFromRoomName(component.getWorldSceneRoomName('scene-room-my-world.eth', 'bafkscene'))
-    ).toEqual({
-      roomType: RoomType.WORLD,
-      worldName: 'scene-room-my-world.eth',
-      sceneId: 'bafkscene'
-    })
+  it.each(worldRooms)('should round-trip $room using the shared world room format', ({ room, worldName, sceneId }) => {
+    const actual = sceneId ? component.getWorldSceneRoomName(worldName, sceneId) : component.getWorldRoomName(worldName)
+    expect(actual).toBe(room)
+    expect(component.getRoomMetadataFromRoomName(actual)).toEqual({ roomType: RoomType.WORLD, worldName, sceneId })
   })
 })
 

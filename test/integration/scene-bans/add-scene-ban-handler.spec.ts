@@ -272,7 +272,7 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
                           deployment: { type: 'allow-list', wallets: [] }
                         }
                       }
-                    : { parcels: [] }
+                    : { total: 0, parcels: [] }
               )
             )
         )
@@ -299,7 +299,7 @@ test('POST /scene-bans', ({ components, stubComponents }) => {
                         deployment: { type: 'allow-list', wallets: [] }
                       }
                     }
-                  : { parcels: [] }
+                  : { total: 0, parcels: [] }
               )
             )
         )

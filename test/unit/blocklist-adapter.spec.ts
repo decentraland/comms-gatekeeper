@@ -56,3 +56,27 @@ describe('when checking if a wallet is denylisted', () => {
     })
   })
 })
+
+describe('when the HTTP cache serves the same wallet snapshot twice and then refreshes', () => {
+  let wallet: jest.Mock
+  beforeEach(() => {
+    wallet = jest.fn().mockReturnValue('0xABC')
+    const snapshot = {
+      users: [
+        {
+          get wallet() {
+            return wallet()
+          }
+        }
+      ]
+    }
+    fetchMock.mockResolvedValueOnce(snapshot).mockResolvedValueOnce(snapshot).mockResolvedValueOnce({ users: [] })
+  })
+
+  it('should index a snapshot once and immediately respect its replacement', async () => {
+    await expect(denyList.isDenylisted('0xabc')).resolves.toBe(true)
+    await expect(denyList.isDenylisted('0xABC')).resolves.toBe(true)
+    expect(wallet).toHaveBeenCalledTimes(1)
+    await expect(denyList.isDenylisted('0xabc')).resolves.toBe(false)
+  })
+})
