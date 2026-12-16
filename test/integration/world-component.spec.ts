@@ -1,6 +1,6 @@
 import { createWorldsComponent } from '../../src/adapters/worlds'
 import { PermissionType } from '../../src/types/worlds.type'
-import { InvalidRequestError } from '../../src/types/errors'
+import { InvalidRequestError, ServiceUnavailableError } from '../../src/types/errors'
 
 describe('WorldComponent', () => {
   const mockFetch = jest.fn()
@@ -12,8 +12,7 @@ describe('WorldComponent', () => {
     const mockConfig = {
       requireString: jest.fn().mockImplementation((key) => {
         const values = {
-          WORLD_CONTENT_URL: 'https://world-content.test',
-          LAMBDAS_URL: 'https://lambdas.test/'
+          WORLD_CONTENT_URL: 'https://world-content.test'
         }
         return Promise.resolve(values[key] || '')
       }),
@@ -32,7 +31,8 @@ describe('WorldComponent', () => {
 
     const mockCachedFetch = {
       cache: jest.fn().mockImplementation(() => ({
-        fetch: mockFetch
+        fetch: mockFetch,
+        delete: jest.fn()
       }))
     }
 
@@ -45,14 +45,6 @@ describe('WorldComponent', () => {
   })
 
   describe('hasWorldOwnerPermission', () => {
-    beforeEach(() => {
-      const mockNamesResponse = {
-        elements: [{ name: 'myworld' }, { name: 'otherworld' }]
-      }
-
-      mockFetch.mockImplementation(() => Promise.resolve(mockNamesResponse))
-    })
-
     it('should throw an error when no world name is provided', async () => {
       await expect(worldsComponent.hasWorldOwnerPermission('authAddress', '')).rejects.toThrow(
         'Invalid world name: , should end with .dcl.eth or .eth'
@@ -72,36 +64,40 @@ describe('WorldComponent', () => {
       )
     })
 
-    it('should return false when user has no name elements', async () => {
-      mockFetch.mockResolvedValueOnce({ elements: [] })
-      const result = await worldsComponent.hasWorldOwnerPermission('authAddress', 'myworld.eth')
-      expect(result).toBe(false)
+    describe('when two domains share a label', () => {
+      let ensOwner: string
+      let dclOwner: string
+
+      beforeEach(() => {
+        ensOwner = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+        dclOwner = '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb'
+        mockFetch.mockImplementation(async (url) => {
+          if (url === 'https://world-content.test/world/myworld.eth/permissions') return { owner: ensOwner }
+          if (url === 'https://world-content.test/world/myworld.dcl.eth/permissions') return { owner: dclOwner }
+          throw new Error('Unexpected owner lookup')
+        })
+      })
+
+      it('should recognize only the ENS owner for the ENS domain regardless of case', async () => {
+        await expect(worldsComponent.hasWorldOwnerPermission(ensOwner.toUpperCase(), 'MyWorld.ETH')).resolves.toBe(true)
+        await expect(worldsComponent.hasWorldOwnerPermission(dclOwner, 'myworld.eth')).resolves.toBe(false)
+      })
+
+      it('should recognize only the DCL owner for the DCL domain', async () => {
+        await expect(worldsComponent.hasWorldOwnerPermission(dclOwner, 'myworld.dcl.eth')).resolves.toBe(true)
+        await expect(worldsComponent.hasWorldOwnerPermission(ensOwner, 'myworld.dcl.eth')).resolves.toBe(false)
+      })
     })
 
-    it('should return true when world name exactly matches a user name', async () => {
-      const result = await worldsComponent.hasWorldOwnerPermission('authAddress', 'myworld.eth')
-      expect(result).toBe(true)
-    })
+    describe.each([undefined, {}, { owner: 'invalid' }])('when ownership cannot be verified with %j', (response) => {
+      beforeEach(() => {
+        mockFetch.mockResolvedValueOnce(response)
+      })
 
-    it('should be case insensitive when matching names', async () => {
-      const result = await worldsComponent.hasWorldOwnerPermission('authAddress', 'MyWorld.eth')
-      expect(result).toBe(true)
-    })
-
-    it('should strip .dcl.eth suffix when matching names', async () => {
-      const result = await worldsComponent.hasWorldOwnerPermission('authAddress', 'myworld.dcl.eth')
-      expect(result).toBe(true)
-    })
-
-    it('should return false when name does not match any user name', async () => {
-      const result = await worldsComponent.hasWorldOwnerPermission('authAddress', 'unknownworld.eth')
-      expect(result).toBe(false)
-    })
-
-    it('should lowercase the auth address in the lambdas users URL', async () => {
-      await worldsComponent.hasWorldOwnerPermission('0xUserAddress', 'myworld.eth')
-      expect(mockFetch).toHaveBeenCalledWith('https://lambdas.test/users/0xuseraddress/names', {
-        forceRefresh: undefined
+      it('should report a retryable failure', async () => {
+        await expect(worldsComponent.hasWorldOwnerPermission('authAddress', 'myworld.eth')).rejects.toThrow(
+          ServiceUnavailableError
+        )
       })
     })
   })

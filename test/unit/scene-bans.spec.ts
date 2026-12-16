@@ -3,6 +3,7 @@ import { Events, RoomType } from '@dcl/schemas'
 import { IPublisherComponent } from '@dcl/sns-component'
 import { ILoggerComponent } from '@well-known-components/interfaces'
 import { createSceneBansComponent, ISceneBansComponent } from '../../src/logic/scene-bans'
+import { ServiceUnavailableError } from '../../src/types/errors'
 import { ISceneBanManager } from '../../src/types'
 import { ILivekitComponent } from '../../src/types/livekit.type'
 import { IPlacesComponent, PlaceAttributes } from '../../src/types/places.type'
@@ -2061,6 +2062,27 @@ describe('SceneBanComponent', () => {
       sceneBanManagerMockedComponent.removeBan.mockResolvedValue(undefined)
     })
 
+    describe('and ownership of the ban target cannot be verified', () => {
+      beforeEach(() => {
+        sceneManagerMockedComponent.getUserScenePermissions.mockRejectedValue(
+          new ServiceUnavailableError('World ownership is temporarily unavailable')
+        )
+      })
+
+      it('should stop before persisting a ban or disconnecting the participant', async () => {
+        await expect(
+          sceneBanComponent.addSceneBan('0x123', '0x456', {
+            sceneId: 'old',
+            realmName: 'name.eth',
+            parcel: '1,2',
+            isWorld: true
+          })
+        ).rejects.toThrow(ServiceUnavailableError)
+        expect(sceneBanManagerMockedComponent.addBan).not.toHaveBeenCalled()
+        expect(livekitMockedComponent.removeParticipant).not.toHaveBeenCalled()
+      })
+    })
+
     it('should kick and update both deployments without touching a different place', async () => {
       await sceneBanComponent.addSceneBan('0x123', '0x456', {
         sceneId: 'old',
@@ -2075,7 +2097,7 @@ describe('SceneBanComponent', () => {
         skipCache: true
       })
       expect(sceneManagerMockedComponent.getUserScenePermissions).toHaveBeenCalledWith(mockWorldPlace, '0x123', {
-        shortCache: true
+        skipCache: true
       })
       expect(livekitMockedComponent.removeParticipant.mock.calls).toEqual([
         ['current-room', '0x123'],

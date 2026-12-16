@@ -1,9 +1,8 @@
 import { ScenePermissionOptions } from '../types/scene-manager.type'
 import { STOP_COMPONENT } from '@well-known-components/interfaces'
 import { LRUCache } from 'lru-cache'
-import { IPFSv2, SceneParcels } from '@dcl/schemas'
-import { AppComponents, NamesResponse } from '../types'
-import { ensureSlashAtTheEnd } from '../logic/utils'
+import { EthAddress, IPFSv2, SceneParcels } from '@dcl/schemas'
+import { AppComponents } from '../types'
 import {
   IWorldComponent,
   PermissionsOverWorld,
@@ -15,23 +14,34 @@ import {
 import { getErrorMessage } from '../logic/errors'
 import { InvalidRequestError, ServiceUnavailableError, StaleSceneDeploymentError } from '../types/errors'
 
+const MAX_WORLD_PERMISSIONS_TTL_MS = 30000
+
 export async function createWorldsComponent(
   components: Pick<AppComponents, 'config' | 'cachedFetch' | 'fetch' | 'logs'>
 ): Promise<IWorldComponent> {
   const { config, cachedFetch, fetch, logs } = components
   const logger = logs.getLogger('world-component')
 
-  const [worldContentUrl, lambdasUrl] = await Promise.all([
-    config.requireString('WORLD_CONTENT_URL'),
-    config.requireString('LAMBDAS_URL')
-  ])
+  const worldContentUrl = await config.requireString('WORLD_CONTENT_URL')
+  const gatekeeperToken = await config.requireString('COMMS_GATEKEEPER_AUTH_TOKEN')
 
   const sceneEntityMetadataCache = new LRUCache<string, WorldSceneEntityMetadata>({ max: 1000, ttl: 300000 })
   const requestTimeout = (await config.getNumber('WORLD_SCENE_REQUEST_TIMEOUT_MS')) ?? 5000
   const sceneCacheTtl = (await config.getNumber('WORLD_SCENE_CACHE_TTL_MS')) ?? 5000
   const parcelPermissionsCacheTtl = (await config.getNumber('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS')) ?? 30000
+  // lru-cache treats zero as no expiry, so revoked permissions could survive indefinitely.
+  if (!Number.isSafeInteger(parcelPermissionsCacheTtl) || parcelPermissionsCacheTtl <= 0) {
+    throw new Error('WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS must be a positive integer')
+  }
+  const permissionsTtl = Math.min(parcelPermissionsCacheTtl, MAX_WORLD_PERMISSIONS_TTL_MS)
+  if (permissionsTtl !== parcelPermissionsCacheTtl) {
+    logger.info('World permissions cache TTL limited for owner checks', {
+      parcelTtlMs: parcelPermissionsCacheTtl,
+      worldPermissionsTtlMs: permissionsTtl
+    })
+  }
   const permissionsCache = cachedFetch.cache<PermissionsOverWorld>({
-    ttl: parcelPermissionsCacheTtl,
+    ttl: permissionsTtl,
     allowStaleOnFetchRejection: false
   })
   const scenesCache = cachedFetch.cache<WorldScene>({ ttl: sceneCacheTtl, allowStaleOnFetchRejection: false })
@@ -68,18 +78,16 @@ export async function createWorldsComponent(
       throw new ServiceUnavailableError('World scene verification is temporarily unavailable')
     }
   }
-  const namesCache = cachedFetch.cache<NamesResponse>()
-  const shortNamesCache = cachedFetch.cache<NamesResponse>({ ttl: 30000 })
+
+  function permissionsUrl(worldName: string): string {
+    return `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions`
+  }
 
   async function fetchWorldActionPermissions(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<PermissionsOverWorld | undefined> {
-    const response = await permissionsCache.fetch(
-      `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions`,
-      { forceRefresh: options?.skipCache }
-    )
-    return response
+    return permissionsCache.fetch(permissionsUrl(worldName), { forceRefresh: options?.skipCache })
   }
 
   async function fetchWorldScenesAtParcel(worldName: string, pointer: string) {
@@ -203,30 +211,61 @@ export async function createWorldsComponent(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<boolean> {
-    let nameToValidate = worldName.toLowerCase()
-
-    if (nameToValidate.endsWith('.dcl.eth')) {
-      nameToValidate = nameToValidate.slice(0, -8)
-    } else if (nameToValidate.endsWith('.eth')) {
-      nameToValidate = nameToValidate.slice(0, -4)
-    } else {
-      logger.info(`Invalid world name: ${worldName}, should end with .dcl.eth or .eth`)
+    if (!worldName.toLowerCase().endsWith('.eth')) {
       throw new InvalidRequestError(`Invalid world name: ${worldName}, should end with .dcl.eth or .eth`)
     }
 
-    const baseUrl = ensureSlashAtTheEnd(lambdasUrl)
-    if (!baseUrl) {
-      throw new Error('Lambdas URL is not set')
+    if (options?.skipCache) {
+      // Do not fall back to cached ownership if the fresh check is unavailable.
+      permissionsCache.delete(permissionsUrl(worldName))
+      let status: number | undefined
+      try {
+        const response = await fetch.fetch(
+          `${worldContentUrl}/internal/world/${encodeURIComponent(worldName.toLowerCase())}/owner`,
+          {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${gatekeeperToken}` },
+            redirect: 'error',
+            signal: AbortSignal.timeout(requestTimeout)
+          }
+        )
+        status = response.status
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined)
+          throw new Error('World owner lookup failed')
+        }
+        const { owner } = await response.json()
+        if (owner === null) return false
+        if (typeof owner === 'string' && EthAddress.validate(owner))
+          return owner.toLowerCase() === authAddress.toLowerCase()
+        throw new TypeError('Invalid owner response')
+      } catch (error) {
+        // Error messages and request objects may include the service credential.
+        logger.warn('Fresh world ownership lookup failed', {
+          status: status ?? 'no response',
+          errorClass: error instanceof Error ? error.constructor.name : 'Unknown'
+        })
+        throw new ServiceUnavailableError('World ownership is temporarily unavailable')
+      }
     }
 
-    const namesResponse = await (options?.shortCache ? shortNamesCache : namesCache).fetch(
-      `${baseUrl}users/${encodeURIComponent(authAddress.toLowerCase())}/names`,
-      { forceRefresh: options?.skipCache }
-    )
+    const permissions = await fetchWorldActionPermissions(worldName, options)
+    // A valid ownerless response still allows independent admin and delegated permission checks.
+    if (
+      permissions?.owner === undefined &&
+      permissions?.permissions?.access?.type &&
+      permissions.permissions.deployment?.type &&
+      permissions.permissions.streaming?.type
+    ) {
+      return false
+    }
 
-    if (!namesResponse?.elements?.length) return false
+    if (!permissions || typeof permissions.owner !== 'string' || !EthAddress.validate(permissions.owner)) {
+      permissionsCache.delete(permissionsUrl(worldName))
+      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
+    }
 
-    return namesResponse.elements.some((element) => element.name.toLowerCase() === nameToValidate)
+    return permissions.owner.toLowerCase() === authAddress.toLowerCase()
   }
 
   async function hasWorldStreamingPermission(

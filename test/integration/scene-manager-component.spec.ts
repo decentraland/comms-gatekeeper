@@ -1,3 +1,4 @@
+import { ServiceUnavailableError } from '../../src/types/errors'
 import { test } from '../components'
 import { createSceneManagerComponent } from '../../src/adapters/scene-manager'
 import { PlaceAttributes } from '../../src/types/places.type'
@@ -304,6 +305,39 @@ test('SceneManagerComponent', ({ stubComponents }) => {
     it('should return false when user has no permissions', async () => {
       const result = await sceneManager.isSceneOwnerOrAdmin(scenePlace, testAddress)
       expect(result).toBe(false)
+    })
+  })
+  describe('when ownership is unavailable', () => {
+    beforeEach(() => {
+      stubComponents.worlds.hasWorldOwnerPermission.mockRejectedValue(new ServiceUnavailableError('RPC outage'))
+    })
+    describe('and the caller has a database admin grant', () => {
+      beforeEach(() => {
+        stubComponents.sceneAdminManager.isAdmin.mockResolvedValue(true)
+      })
+      it('should authorize the caller without consulting the owner service', async () => {
+        await expect(sceneManager.isSceneOwnerOrAdmin(worldPlace, testAddress)).resolves.toBe(true)
+        expect(stubComponents.worlds.hasWorldOwnerPermission).not.toHaveBeenCalled()
+      })
+      it('should still require ownership verification for a moderation target', async () => {
+        await expect(sceneManager.getUserScenePermissions(worldPlace, testAddress)).rejects.toThrow(
+          ServiceUnavailableError
+        )
+      })
+    })
+    describe('and a scoped grant independently covers the place', () => {
+      beforeEach(() => {
+        stubComponents.worlds.getWorldParcelPermissions.mockImplementation(async (_, __, kind) =>
+          kind === 'streaming' ? [testParcel] : []
+        )
+        stubComponents.worlds.hasWorldDeployPermission.mockRejectedValue(new ServiceUnavailableError('RPC outage'))
+      })
+      it('should honor the verified grant', async () => {
+        await expect(sceneManager.isSceneOwnerOrAdmin(worldPlace, testAddress)).resolves.toBe(true)
+      })
+    })
+    it('should fail closed without an independent grant', async () => {
+      await expect(sceneManager.isSceneOwnerOrAdmin(worldPlace, testAddress)).rejects.toThrow(ServiceUnavailableError)
     })
   })
   describe('when an allowlist still contains a revoked wallet', () => {

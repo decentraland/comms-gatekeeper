@@ -509,7 +509,7 @@ export function createCastComponent(
    * @throws {PlaceNotFoundError} If the stream's place no longer exists
    * @throws {NotSceneAdminError} If the caller is not a scene admin
    */
-  async function validatePresenterAdmin(roomId: string, callerAddress: string): Promise<void> {
+  async function validatePresenterAdmin(roomId: string, callerAddress: string, mode: 'read' | 'write'): Promise<void> {
     const { realmName, worldName } = livekit.getRoomMetadataFromRoomName(roomId)
     const streamAccess = worldName
       ? await sceneStreamAccessManager.getAccessByRoomId(roomId, true)
@@ -524,7 +524,11 @@ export function createCastComponent(
     }
 
     const place = await places.getPlaceById(streamAccess.place_id)
-    const isAdmin = await sceneManager.isSceneOwnerOrAdmin(place, callerAddress)
+    const isAdmin = await sceneManager.isSceneOwnerOrAdmin(
+      place,
+      callerAddress,
+      mode === 'read' ? { shortCache: true } : { skipCache: true }
+    )
     if (!isAdmin) {
       throw new NotSceneAdminError('Only scene administrators can manage presenters')
     }
@@ -571,7 +575,7 @@ export function createCastComponent(
    * @throws {NotSceneAdminError} If the caller is not a scene admin
    */
   async function promotePresenter(roomId: string, participantIdentity: string, callerAddress: string): Promise<void> {
-    await validatePresenterAdmin(roomId, callerAddress)
+    await validatePresenterAdmin(roomId, callerAddress, 'write')
     await addPresenter(roomId, participantIdentity)
   }
 
@@ -586,7 +590,7 @@ export function createCastComponent(
    * @throws {NotSceneAdminError} If the caller is not a scene admin
    */
   async function demotePresenter(roomId: string, participantIdentity: string, callerAddress: string): Promise<void> {
-    await validatePresenterAdmin(roomId, callerAddress)
+    await validatePresenterAdmin(roomId, callerAddress, 'write')
     await removePresenter(roomId, participantIdentity)
   }
 
@@ -602,7 +606,7 @@ export function createCastComponent(
    * @throws {NotSceneAdminError} If the caller is not a scene admin
    */
   async function getPresenters(roomId: string, callerAddress: string): Promise<GetPresentersResult> {
-    await validatePresenterAdmin(roomId, callerAddress)
+    await validatePresenterAdmin(roomId, callerAddress, 'read')
     const room = await livekit.getRoomInfo(roomId)
     let roomMeta: Record<string, unknown> = {}
     try {

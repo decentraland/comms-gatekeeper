@@ -171,9 +171,11 @@ export function createSceneBansComponent(
     // admins by isSceneOwnerOrAdmin (and written into the room's sceneAdmins metadata), so they
     // must be protected here too — otherwise a lease tenant could be simultaneously banned and
     // listed as an admin.
-    const userToBanScenePermissions = await sceneManager.getUserScenePermissions(place, userAddressToBan, {
-      shortCache: true
-    })
+    const userToBanScenePermissions = await sceneManager.getUserScenePermissions(
+      place,
+      userAddressToBan,
+      place.world ? { skipCache: true } : { shortCache: true }
+    )
     if (
       userToBanScenePermissions.owner ||
       userToBanScenePermissions.admin ||

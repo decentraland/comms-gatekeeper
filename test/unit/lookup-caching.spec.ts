@@ -23,7 +23,11 @@ describe('when upstream lookups use short-lived shared caches', () => {
     now = 1000
     jest.useFakeTimers({ doNotFake: ['performance'] })
     jest.spyOn(performance, 'now').mockImplementation(() => now)
-    const config = createConfigMockedComponent({ requireString: jest.fn().mockResolvedValue('https://upstream') })
+    const config = createConfigMockedComponent({
+      requireString: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'COMMS_GATEKEEPER_AUTH_TOKEN' ? 'fixture' : 'https://upstream'))
+    })
     const logs = createLoggerMockedComponent()
     fetch = createFetchMockedComponent()
     const cachedFetch = await cachedFetchComponent({ fetch, logs })
@@ -239,7 +243,9 @@ describe('when upstream lookups use short-lived shared caches', () => {
     })
     describe('and the place is a world', () => {
       beforeEach(() => {
-        fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ elements: [{ name: 'name' }] })))
+        fetch.fetch.mockImplementation(
+          async () => new Response(JSON.stringify({ owner: '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' }))
+        )
       })
       it('should refresh name ownership after thirty seconds and bypass it for mutations', async () => {
         await worlds.hasWorldOwnerPermission('0xabc', 'name.eth', { shortCache: true })
@@ -252,12 +258,130 @@ describe('when upstream lookups use short-lived shared caches', () => {
         await worlds.hasWorldOwnerPermission('0xabc', 'name.eth', { shortCache: true })
         expect(fetch.fetch).toHaveBeenCalledTimes(3)
       })
+      describe('and the name was transferred while cached', () => {
+        let formerOwner: string
+        beforeEach(async () => {
+          formerOwner = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+          await worlds.hasWorldOwnerPermission(formerOwner, 'name.eth')
+        })
+
+        it('should verify mutations through the authenticated endpoint', async () => {
+          fetch.fetch.mockResolvedValueOnce(
+            new Response(JSON.stringify({ owner: '0xbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' }))
+          )
+          await expect(worlds.hasWorldOwnerPermission(formerOwner, 'NAME.ETH', { skipCache: true })).resolves.toBe(
+            false
+          )
+          expect(fetch.fetch).toHaveBeenLastCalledWith(
+            'https://upstream/internal/world/name.eth/owner',
+            expect.objectContaining({
+              method: 'POST',
+              redirect: 'error',
+              headers: { Authorization: 'Bearer fixture' }
+            })
+          )
+        })
+
+        it('should fail closed when the fresh owner response is missing', async () => {
+          fetch.fetch.mockResolvedValueOnce(new Response('{}'))
+          await expect(worlds.hasWorldOwnerPermission(formerOwner, 'name.eth', { skipCache: true })).rejects.toThrow(
+            ServiceUnavailableError
+          )
+        })
+      })
       it('should report a name provider outage as retryable', async () => {
         fetch.fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
         await expect(worlds.hasWorldOwnerPermission('0xabc', 'name.eth', { shortCache: true })).rejects.toThrow(
           ServiceUnavailableError
         )
       })
+    })
+  })
+})
+
+describe.each([0, -1, 0.5, Infinity, NaN])('when the parcel permission TTL is invalid (%s)', (ttl) => {
+  let dependencies: Parameters<typeof createWorldsComponent>[0]
+
+  beforeEach(async () => {
+    const config = createConfigMockedComponent({
+      requireString: jest.fn().mockResolvedValue('https://upstream'),
+      getNumber: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? ttl : undefined))
+    })
+    const logs = createLoggerMockedComponent()
+    const fetch = createFetchMockedComponent()
+    dependencies = { config, logs, fetch, cachedFetch: await cachedFetchComponent({ fetch, logs }) }
+  })
+
+  it('should reject the configuration before creating authorization caches', async () => {
+    await expect(createWorldsComponent(dependencies)).rejects.toThrow(
+      'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS must be a positive integer'
+    )
+  })
+})
+
+describe('when the configured parcel permissions TTL is five minutes', () => {
+  let worlds: IWorldComponent
+  let fetch: ReturnType<typeof createFetchMockedComponent>
+  let address: string
+  let now: number
+
+  beforeEach(async () => {
+    now = 1000
+    jest.useFakeTimers({ doNotFake: ['performance'] })
+    jest.spyOn(performance, 'now').mockImplementation(() => now)
+    address = '0xaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+    const config = createConfigMockedComponent({
+      requireString: jest.fn().mockResolvedValue('https://upstream'),
+      getNumber: jest
+        .fn()
+        .mockImplementation(async (key) => (key === 'WORLD_PARCEL_PERMISSIONS_CACHE_TTL_MS' ? 300000 : undefined))
+    })
+    const logs = createLoggerMockedComponent()
+    fetch = createFetchMockedComponent()
+    const cachedFetch = await cachedFetchComponent({ fetch, logs })
+    worlds = await createWorldsComponent({ config, logs, fetch, cachedFetch })
+    fetch.fetch.mockImplementation(async () => new Response(JSON.stringify({ owner: address })))
+  })
+
+  afterEach(async () => {
+    await worlds[STOP_COMPONENT]?.()
+    jest.restoreAllMocks()
+    jest.useRealTimers()
+  })
+
+  it('should refresh a regular cached read for ban protection after thirty seconds', async () => {
+    await worlds.fetchWorldActionPermissions('name.eth')
+    now += 30001
+    jest.advanceTimersByTime(2)
+    await expect(worlds.hasWorldOwnerPermission(address, 'name.eth', { shortCache: true })).resolves.toBe(true)
+    expect(fetch.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('should keep parcel lists cached past the world ownership limit', async () => {
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: ['1,2'] })))
+    await worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')
+    now += 30001
+    jest.advanceTimersByTime(2)
+    await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual(['1,2'])
+    expect(fetch.fetch).toHaveBeenCalledTimes(1)
+    now += 270000
+    jest.advanceTimersByTime(2)
+    fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ parcels: [] })))
+    await expect(worlds.getWorldParcelPermissions(address, 'name.eth', 'streaming')).resolves.toEqual([])
+    expect(fetch.fetch).toHaveBeenCalledTimes(2)
+  })
+
+  describe('and the owner is malformed', () => {
+    beforeEach(() => {
+      fetch.fetch.mockResolvedValueOnce(new Response(JSON.stringify({ owner: 'invalid' })))
+    })
+
+    it('should retry on the next read without waiting for cache expiry', async () => {
+      await expect(worlds.hasWorldOwnerPermission(address, 'name.eth')).rejects.toThrow(ServiceUnavailableError)
+      await expect(worlds.hasWorldOwnerPermission(address, 'name.eth')).resolves.toBe(true)
+      expect(fetch.fetch).toHaveBeenCalledTimes(2)
     })
   })
 })

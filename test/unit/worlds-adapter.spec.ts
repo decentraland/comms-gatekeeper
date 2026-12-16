@@ -9,7 +9,6 @@ import { createLoggerMockedComponent } from '../mocks/logger-mock'
 
 describe('worlds adapter', () => {
   const worldContentUrl = 'https://worlds-content.example.com'
-  const lambdasUrl = 'https://lambdas.example.com/'
 
   let worldsComponent: IWorldComponent
   let mockConfig: ReturnType<typeof createConfigMockedComponent>
@@ -24,8 +23,8 @@ describe('worlds adapter', () => {
         switch (key) {
           case 'WORLD_CONTENT_URL':
             return Promise.resolve(worldContentUrl)
-          case 'LAMBDAS_URL':
-            return Promise.resolve(lambdasUrl)
+          case 'COMMS_GATEKEEPER_AUTH_TOKEN':
+            return Promise.resolve('fixture')
           default:
             return Promise.reject(new Error(`Unknown key: ${key}`))
         }
@@ -55,6 +54,34 @@ describe('worlds adapter', () => {
       },
       fetch: mockFetch,
       cachedFetch: mockCachedFetch
+    })
+  })
+
+  describe.each([401, 404])('when fresh ownership returns HTTP %i', (status) => {
+    beforeEach(() => {
+      mockFetch.fetch.mockResolvedValueOnce(new Response('sensitive', { status }))
+    })
+    it('should log only the status and error class and fail closed', async () => {
+      await expect(worldsComponent.hasWorldOwnerPermission('0xabc', 'name.eth', { skipCache: true })).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockLogger.warn.mock.calls).toEqual([
+        ['Fresh world ownership lookup failed', { status, errorClass: 'Error' }]
+      ])
+    })
+  })
+
+  describe('when the owner transport fails', () => {
+    beforeEach(() => {
+      mockFetch.fetch.mockRejectedValueOnce(new TypeError('Authorization: Bearer fixture'))
+    })
+    it('should omit the request and error message from the log', async () => {
+      await expect(worldsComponent.hasWorldOwnerPermission('0xabc', 'name.eth', { skipCache: true })).rejects.toThrow(
+        ServiceUnavailableError
+      )
+      expect(mockLogger.warn.mock.calls).toEqual([
+        ['Fresh world ownership lookup failed', { status: 'no response', errorClass: 'TypeError' }]
+      ])
     })
   })
 

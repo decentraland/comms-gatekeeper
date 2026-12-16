@@ -1,3 +1,4 @@
+import { ServiceUnavailableError } from '../types/errors'
 import { AppComponents } from '../types'
 import { ISceneManager, ScenePermissionOptions, UserScenePermissions } from '../types/scene-manager.type'
 import { PlaceAttributes } from '../types/places.type'
@@ -24,6 +25,30 @@ export async function createSceneManagerComponent(
     return landParcelPermission?.owner
   }
 
+  async function hasWorldGrant(
+    place: PlaceAttributes,
+    address: string,
+    options?: ScenePermissionOptions
+  ): Promise<boolean> {
+    const positions = new Set(place.positions)
+    const worldName = place.world_name!
+    async function hasPermission(kind: 'streaming' | 'deployment'): Promise<boolean> {
+      const parcels = await getWorldParcelPermissions(address, worldName, kind, options)
+      // A missing permission record never grants access. Scoped records stand on their own.
+      if (!parcels) return false
+      if (parcels.length) return parcels.some((parcel) => positions.has(parcel))
+      return kind === 'streaming'
+        ? hasWorldStreamingPermission(address, worldName, options)
+        : hasWorldDeployPermission(address, worldName, options)
+    }
+    const grants = await Promise.allSettled([hasPermission('streaming'), hasPermission('deployment')])
+    if (grants.some((grant) => grant.status === 'fulfilled' && grant.value)) return true
+    if (grants.some((grant) => grant.status === 'rejected')) {
+      throw new ServiceUnavailableError('World permissions are temporarily unavailable')
+    }
+    return false
+  }
+
   async function getUserScenePermissions(
     place: PlaceAttributes,
     address: string,
@@ -36,27 +61,7 @@ export async function createSceneManagerComponent(
     let hasLandLease = false
 
     if (!isAdmin && place.world) {
-      const [hasWorldStreaming, hasWorldDeploy, streamingParcels, deployParcels] = await Promise.all([
-        hasWorldStreamingPermission(address, place.world_name!, options),
-        hasWorldDeployPermission(address, place.world_name!, options),
-        getWorldParcelPermissions(address, place.world_name!, 'streaming', options),
-        getWorldParcelPermissions(address, place.world_name!, 'deployment', options)
-      ])
-      const streamingParcelList = streamingParcels ?? []
-      const deployParcelList = deployParcels ?? []
-
-      const sceneParcels = new Set(place.positions)
-
-      // World-wide permission: in allow list + no specific parcels = applies to all scenes
-      const hasWorldWideStreaming =
-        hasWorldStreaming && streamingParcels !== undefined && streamingParcelList.length === 0
-      const hasWorldWideDeploy = hasWorldDeploy && deployParcels !== undefined && deployParcelList.length === 0
-
-      // Parcel-specific permission: parcels overlap with this scene's positions
-      const hasParcelStreaming = streamingParcelList.some((p) => sceneParcels.has(p))
-      const hasParcelDeploy = deployParcelList.some((p) => sceneParcels.has(p))
-
-      hasExtendedPermissions = hasWorldWideStreaming || hasWorldWideDeploy || hasParcelStreaming || hasParcelDeploy
+      hasExtendedPermissions = await hasWorldGrant(place, address, options)
     } else if (!isAdmin && !place.world) {
       hasExtendedPermissions =
         landParcelPermission.operator ||
@@ -83,6 +88,22 @@ export async function createSceneManagerComponent(
     authenticatedAddress: string,
     options?: ScenePermissionOptions
   ): Promise<boolean> {
+    // A verified grant suffices for the caller. Target checks use getUserScenePermissions
+    // and must still verify ownership before a ban or admin removal.
+    if (place.world) {
+      if (await sceneAdminManager.isAdmin(place.id, authenticatedAddress)) return true
+      let unavailable: ServiceUnavailableError | undefined
+      try {
+        if (await isSceneOwner(place, authenticatedAddress, options)) return true
+      } catch (error) {
+        if (!(error instanceof ServiceUnavailableError)) throw error
+        unavailable = error
+      }
+      if (await hasWorldGrant(place, authenticatedAddress, options)) return true
+      if (unavailable) throw unavailable
+      return false
+    }
+
     const authenticatedUserScenePermissions = await getUserScenePermissions(place, authenticatedAddress, options)
 
     return (

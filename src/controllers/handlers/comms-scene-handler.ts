@@ -160,7 +160,8 @@ export async function commsSceneHandler(
       // whose deployment footprint has been checked against the current world scene.
       const place = verifiedPlace
       const isAdmin = place && (await sceneManager.isSceneOwnerOrAdmin(place, identity))
-      if (isAdmin) {
+      // Revalidate elevated world grants before persisting presenter privileges on join.
+      if (isAdmin && (!place.world || (await sceneManager.isSceneOwnerOrAdmin(place, identity, { skipCache: true })))) {
         await cast.addPresenter(room, identity)
       }
     }
