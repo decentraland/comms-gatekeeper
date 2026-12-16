@@ -1353,9 +1353,8 @@ paths:
         Generates LiveKit credentials for both users to join the room.
         Requires Bearer Token authentication.
 
-        Rejected with `403` when **either** participant has an active platform ban. The whole call
-        is refused rather than issuing credentials only to the unbanned party, who would otherwise
-        wait alone in a room nobody can join.
+        If either participant is denylisted or has an active platform ban, the service
+        returns `403` and issues no credentials to either participant.
       security:
         - BearerAuth: []
       requestBody:
@@ -1384,7 +1383,7 @@ paths:
               schema:
                 $ref: './schemas.yaml#/components/schemas/ErrorResponse'
         '403':
-          description: Forbidden - One of the participants has an active platform ban, or last connected from a banned device
+          description: Forbidden - A participant is denylisted, has an active platform ban, or last connected from a banned device
           content:
             application/json:
               schema:
@@ -1493,8 +1492,8 @@ paths:
         The user's role in the community determines their permissions in the voice chat.
         Requires Bearer Token authentication.
 
-        Rejected with `403` when the user has an active platform ban. This applies to both actions:
-        a community role, including `owner`, never overrides a platform ban.
+        The service returns `403` for denylisted or platform-banned users who try to create
+        or join a room. This applies to all community roles, including `owner`.
       security:
         - BearerAuth: []
       requestBody:
@@ -1523,7 +1522,7 @@ paths:
               schema:
                 $ref: './schemas.yaml#/components/schemas/ErrorResponse'
         '403':
-          description: Forbidden - The user has an active platform ban, or last connected from a banned device
+          description: Forbidden - The user is denylisted, has an active platform ban, or last connected from a banned device
           content:
             application/json:
               schema:

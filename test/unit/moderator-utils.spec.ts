@@ -1,6 +1,12 @@
 import { timingSafeCompare, sanitizeModeratorName } from '../../src/logic/moderator/utils'
 
 describe('timingSafeCompare', () => {
+  describe('when equal-length strings encode to different byte lengths', () => {
+    it('should report a mismatch without throwing', () => {
+      expect(timingSafeCompare('é', 'e')).toBe(false)
+    })
+  })
+
   it('should return true for equal strings', () => {
     expect(timingSafeCompare('abc', 'abc')).toBe(true)
   })

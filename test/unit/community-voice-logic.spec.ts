@@ -15,13 +15,12 @@ import { createVoiceDBMockedComponent } from '../mocks/voice-db-mock'
 import { createLoggerMockedComponent } from '../mocks/logger-mock'
 import { createConfigMockedComponent } from '../mocks/config-mock'
 import { createPublisherMockedComponent } from '../mocks/publisher-mock'
-import { createUserModerationMockedComponent } from '../mocks/user-moderation-mock'
-import { makeBan } from './user-moderation/utils'
+import { createAccessGateMockedComponent } from '../mocks/access-gate-mock'
 import { ForbiddenError } from '../../src/types/errors'
 
 describe('CommunityVoiceLogic', () => {
   let voiceComponent: IVoiceComponent
-  let mockUserModeration: ReturnType<typeof createUserModerationMockedComponent>
+  let mockAccessGate: ReturnType<typeof createAccessGateMockedComponent>
   let mockVoiceDB: jest.Mocked<IVoiceDBComponent>
   let mockLivekit: jest.Mocked<ILivekitComponent>
   let mockLogs: jest.Mocked<ILoggerComponent>
@@ -80,7 +79,7 @@ describe('CommunityVoiceLogic', () => {
 
     mockPublisher = createPublisherMockedComponent()
 
-    mockUserModeration = createUserModerationMockedComponent()
+    mockAccessGate = createAccessGateMockedComponent()
 
     voiceComponent = createVoiceComponent({
       voiceDB: mockVoiceDB,
@@ -88,7 +87,7 @@ describe('CommunityVoiceLogic', () => {
       logs: mockLogs,
       analytics: mockAnalytics,
       publisher: mockPublisher,
-      userModeration: mockUserModeration
+      accessGate: mockAccessGate
     })
   })
 
@@ -783,9 +782,9 @@ describe('CommunityVoiceLogic', () => {
 
   describe('when getting community voice chat credentials and the user has an active platform ban', () => {
     beforeEach(() => {
-      mockUserModeration.getActiveBanForConnection.mockResolvedValue({
+      mockAccessGate.getAccessState.mockResolvedValue({
         isBanned: true,
-        ban: makeBan({ bannedAddress: validUserAddress })
+        isDenylisted: false
       })
     })
 

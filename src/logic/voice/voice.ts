@@ -17,27 +17,31 @@ import { Events, CommunityStreamingEndedEvent } from '@dcl/schemas'
 const STALE_LEAVE_SKEW_MS = 1000
 
 export function createVoiceComponent(
-  components: Pick<AppComponents, 'voiceDB' | 'logs' | 'livekit' | 'analytics' | 'publisher' | 'userModeration'>
+  components: Pick<AppComponents, 'voiceDB' | 'logs' | 'livekit' | 'analytics' | 'publisher' | 'accessGate'>
 ): IVoiceComponent {
-  const { voiceDB, livekit, logs, analytics, publisher, userModeration } = components
+  const { voiceDB, livekit, logs, analytics, publisher, accessGate } = components
   const logger = logs.getLogger('voice')
 
   /**
-   * Rejects the request when any of the given addresses has an active platform ban.
+   * Rejects the request when any of the given addresses is banned or denylisted.
    *
    * No device id is passed: these routes are bearer-authenticated and carry no signed-fetch
    * metadata, so the gate falls back to the device recorded for each address.
    *
    * @param addresses - Lowercased addresses that are about to receive credentials.
-   * @throws {ForbiddenError} If any address is platform-banned.
+   * @throws {ForbiddenError} If any address is banned or denylisted.
    */
-  async function assertNoActivePlatformBan(addresses: string[]): Promise<void> {
+  async function assertVoiceAccess(addresses: string[]): Promise<void> {
     const statuses = await Promise.all(
       addresses.map(async (address) => ({
         address,
-        ...(await userModeration.getActiveBanForConnection({ address }))
+        ...(await accessGate.getAccessState({ address: address.toLowerCase() }))
       }))
     )
+
+    if (statuses.some((status) => status.isDenylisted)) {
+      throw new ForbiddenError('Access denied, denylisted user')
+    }
 
     const banned = statuses.find((status) => status.isBanned)
     if (banned) {
@@ -323,14 +327,14 @@ export function createVoiceComponent(
    * @param roomId - The ID suffix of the room to generate credentials for.
    * @param userAddresses - The addresses of the users to generate credentials for.
    * @returns A record of user addresses and their credentials.
-   * @throws {ForbiddenError} If any participant has an active platform ban.
+   * @throws {ForbiddenError} If any participant is banned or denylisted.
    */
   async function getPrivateVoiceChatRoomCredentials(
     roomId: string,
     userAddresses: string[]
   ): Promise<Record<string, { connectionUrl: string }>> {
     // Either side banned refuses the call: the other would be left alone in a dead room.
-    await assertNoActivePlatformBan(userAddresses)
+    await assertVoiceAccess(userAddresses)
 
     const roomName = livekit.getPrivateVoiceChatRoomName(roomId)
     // Generate credentials for each user.
@@ -402,7 +406,7 @@ export function createVoiceComponent(
    * @param profileData - Optional profile data for the user.
    * @param isCreating - Whether the user is creating the room (affects speaker status).
    * @returns The connection URL for the user.
-   * @throws {ForbiddenError} If the user has an active platform ban.
+   * @throws {ForbiddenError} If the user is banned or denylisted.
    */
   async function getCommunityVoiceChatCredentialsWithRole(
     communityId: string,
@@ -412,7 +416,7 @@ export function createVoiceComponent(
     action: CommunityVoiceChatAction = CommunityVoiceChatAction.JOIN
   ): Promise<{ connectionUrl: string }> {
     // Covers joining and creating alike: a community role never overrides a platform ban.
-    await assertNoActivePlatformBan([userAddress])
+    await assertVoiceAccess([userAddress])
 
     const roomName = livekit.getCommunityVoiceChatRoomName(communityId)
 

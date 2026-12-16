@@ -12,6 +12,35 @@ test('POST /community-voice-chat platform ban enforcement', ({ components, spyCo
   let userAddress: string
   let requestBody: Record<string, unknown>
 
+  beforeEach(() => {
+    spyComponents.denyList.isDenylisted.mockResolvedValue(false)
+  })
+
+  describe.each([CommunityVoiceChatAction.JOIN, CommunityVoiceChatAction.CREATE])(
+    'when a denylisted owner requests %s credentials',
+    (action) => {
+      beforeEach(() => {
+        spyComponents.denyList.isDenylisted.mockResolvedValueOnce(true)
+        requestBody = {
+          community_id: communityId,
+          user_address: '0x1234567890123456789012345678901234567890',
+          action,
+          user_role: CommunityRole.Owner
+        }
+      })
+
+      it('should return 403 before issuing credentials', async () => {
+        const response = await makeRequest(components.localFetch, '/community-voice-chat', {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+          body: JSON.stringify(requestBody)
+        })
+        expect(response.status).toBe(403)
+        expect(spyComponents.livekit.generateCredentials).not.toHaveBeenCalled()
+      })
+    }
+  )
+
   afterEach(async () => {
     await components.database.query('DELETE FROM user_bans')
     await components.database.query('DELETE FROM player_connection_info')

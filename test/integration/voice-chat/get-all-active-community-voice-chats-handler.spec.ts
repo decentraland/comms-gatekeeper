@@ -106,6 +106,29 @@ test('GET /community-voice-chats/active', ({ components, spyComponents }) => {
       })
     })
 
+    describe.each([VoiceChatUserStatus.NotConnected, VoiceChatUserStatus.ConnectionInterrupted])(
+      'and only a regular member has a recent %s status',
+      (status) => {
+        beforeEach(async () => {
+          await components.voiceDB.joinUserToCommunityRoom(userAddress, roomName1, false)
+          await components.voiceDB.updateCommunityUserStatus(userAddress, roomName1, status)
+        })
+
+        afterEach(async () => {
+          await components.voiceDB.deleteCommunityVoiceChat(roomName1)
+        })
+
+        it('should exclude rooms without an active moderator', async () => {
+          await expect(components.voiceDB.getAllActiveCommunityVoiceChats()).resolves.toEqual([])
+        })
+
+        it('should only count the member who joined as present', async () => {
+          await expect(components.voiceDB.isUserInAnyCommunityVoiceChat(userAddress)).resolves.toBe(true)
+          await expect(components.voiceDB.isUserInAnyCommunityVoiceChat(moderatorAddress)).resolves.toBe(false)
+        })
+      }
+    )
+
     describe('and there are community voice chats but no active moderators', () => {
       beforeEach(async () => {
         // Create community voice chat rooms with only regular users (no moderators)

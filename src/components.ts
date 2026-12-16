@@ -199,7 +199,7 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
 
   // Voice components
   const voiceDB = await createVoiceDBComponent({ database, logs, config, livekit })
-  const voice = createVoiceComponent({ voiceDB, logs, livekit, analytics, publisher, userModeration })
+  const voice = createVoiceComponent({ voiceDB, logs, livekit, analytics, publisher, accessGate })
   const voiceChatExpirationJob = await createCronJobComponent(
     { logs },
     voice.expirePrivateVoiceChats,

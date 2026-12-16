@@ -4,8 +4,9 @@ const MAX_MODERATOR_NAME_LENGTH = 100
 const MODERATOR_NAME_PATTERN = /^[a-zA-Z0-9 _\-.]+$/
 
 export function timingSafeCompare(a: string, b: string): boolean {
-  if (a.length !== b.length) return false
-  return timingSafeEqual(Buffer.from(a), Buffer.from(b))
+  const left = Buffer.from(a)
+  const right = Buffer.from(b)
+  return left.length === right.length && timingSafeEqual(left, right)
 }
 
 export function sanitizeModeratorName(name: string): string | null {
