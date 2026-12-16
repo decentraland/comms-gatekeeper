@@ -33,7 +33,10 @@ export class ForbiddenError extends Error {
 }
 
 export class ServiceUnavailableError extends Error {
-  constructor(message: string) {
+  constructor(
+    message: string,
+    readonly upstreamStatus?: number
+  ) {
     super(message)
     Error.captureStackTrace(this, this.constructor)
   }

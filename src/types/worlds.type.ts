@@ -102,6 +102,7 @@ export type AccessPermissionSetting =
   | AllowListPermissionSetting
 
 export type PermissionsOverWorld = {
+  summary?: Record<string, { permission: string; world_wide: boolean }[]>
   owner?: string
   permissions: {
     deployment: AllowListPermissionSetting

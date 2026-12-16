@@ -10,14 +10,22 @@ export async function createDenyListComponent(
   const { config, cachedFetch, logs } = components
   const logger = logs.getLogger('DenyList-component')
 
-  const DenyListCache = cachedFetch.cache<{ users: { wallet: string }[] }>()
+  type DenyList = { users: { wallet: string }[] }
+  const denyListCache = cachedFetch.cache<DenyList>()
+  // The HTTP cache controls freshness. Index each returned snapshot only once.
+  const walletsBySnapshot = new WeakMap<DenyList, Set<string>>()
   const denylistUrl = await config.requireString('DENYLIST_JSON_URL')
 
   async function fetchDenylistedWallets(): Promise<Set<string>> {
-    const cachedDenylist = await DenyListCache.fetch(denylistUrl)
+    const cachedDenylist = await denyListCache.fetch(denylistUrl)
 
     if (cachedDenylist?.users && Array.isArray(cachedDenylist?.users)) {
-      return new Set(cachedDenylist.users.map((user: { wallet: string }) => user.wallet.toLowerCase()))
+      let wallets = walletsBySnapshot.get(cachedDenylist)
+      if (!wallets) {
+        wallets = new Set(cachedDenylist.users.map((user) => user.wallet.toLowerCase()))
+        walletsBySnapshot.set(cachedDenylist, wallets)
+      }
+      return wallets
     }
 
     // Fail open on a missing/malformed payload (return an empty set) to preserve availability,

@@ -25,10 +25,12 @@ export async function cachedFetchComponent(
       allowStaleOnFetchRejection: cacheOptions?.allowStaleOnFetchRejection ?? allowStaleOnFetchRejection,
       fetchMethod: async function (url, _staleValue, { context }): Promise<T | undefined> {
         if (context) return context()
+        let upstreamStatus: number | undefined
         try {
           const response = await fetch.fetch(url, { signal: AbortSignal.timeout(5000) })
 
           if (!response.ok) {
+            upstreamStatus = response.status
             // Release the undici response body before discarding it on the error path,
             // otherwise the socket stays checked out of the pool with its bytes buffered.
             await response.body?.cancel().catch(() => undefined)
@@ -38,7 +40,7 @@ export async function cachedFetchComponent(
           return await response.json()
         } catch (err: any) {
           logger.warn(err)
-          throw new ServiceUnavailableError('Upstream data is temporarily unavailable')
+          throw new ServiceUnavailableError('Upstream data is temporarily unavailable', upstreamStatus)
         }
       }
     })

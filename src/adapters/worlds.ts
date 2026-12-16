@@ -40,6 +40,9 @@ export async function createWorldsComponent(
       worldPermissionsTtlMs: permissionsTtl
     })
   }
+  type StoredGrants = Pick<PermissionsOverWorld, 'permissions'> & { owner_included: false }
+  const pendingGrants = new Map<string, Promise<StoredGrants | undefined>>()
+  const freshOwners = new Map<string, Promise<string | null>>()
   const permissionsCache = cachedFetch.cache<PermissionsOverWorld>({
     ttl: permissionsTtl,
     allowStaleOnFetchRejection: false
@@ -87,7 +90,12 @@ export async function createWorldsComponent(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<PermissionsOverWorld | undefined> {
-    return permissionsCache.fetch(permissionsUrl(worldName), { forceRefresh: options?.skipCache })
+    // Invalidation removes the entry immediately. Let existing readers finish without
+    // allowing their detached result to repopulate the cache or cancel a concurrent join.
+    return permissionsCache.fetch(permissionsUrl(worldName), {
+      forceRefresh: options?.skipCache,
+      ignoreFetchAbort: true
+    })
   }
 
   async function fetchWorldScenesAtParcel(worldName: string, pointer: string) {
@@ -206,6 +214,37 @@ export async function createWorldsComponent(
     throw new ServiceUnavailableError('Active world deployment cannot yet be verified')
   }
 
+  async function fetchFreshOwner(worldName: string): Promise<string | null> {
+    let status: number | undefined
+    try {
+      const response = await fetch.fetch(
+        `${worldContentUrl}/internal/world/${encodeURIComponent(worldName.toLowerCase())}/owner`,
+        {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${gatekeeperToken}` },
+          redirect: 'error',
+          signal: AbortSignal.timeout(requestTimeout)
+        }
+      )
+      status = response.status
+      if (!response.ok) {
+        await response.body?.cancel().catch(() => undefined)
+        throw new Error('World owner lookup failed')
+      }
+      const { owner } = await response.json()
+      if (owner === null) return null
+      if (typeof owner === 'string' && EthAddress.validate(owner)) return owner.toLowerCase()
+      throw new TypeError('Invalid owner response')
+    } catch (error) {
+      // Error messages and request objects may include the service credential.
+      logger.warn('Fresh world ownership lookup failed', {
+        status: status ?? 'no response',
+        errorClass: error instanceof Error ? error.constructor.name : 'Unknown'
+      })
+      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
+    }
+  }
+
   async function hasWorldOwnerPermission(
     authAddress: string,
     worldName: string,
@@ -216,37 +255,18 @@ export async function createWorldsComponent(
     }
 
     if (options?.skipCache) {
-      // Do not fall back to cached ownership if the fresh check is unavailable.
-      permissionsCache.delete(permissionsUrl(worldName))
-      let status: number | undefined
-      try {
-        const response = await fetch.fetch(
-          `${worldContentUrl}/internal/world/${encodeURIComponent(worldName.toLowerCase())}/owner`,
-          {
-            method: 'POST',
-            headers: { Authorization: `Bearer ${gatekeeperToken}` },
-            redirect: 'error',
-            signal: AbortSignal.timeout(requestTimeout)
-          }
-        )
-        status = response.status
-        if (!response.ok) {
-          await response.body?.cancel().catch(() => undefined)
-          throw new Error('World owner lookup failed')
-        }
-        const { owner } = await response.json()
-        if (owner === null) return false
-        if (typeof owner === 'string' && EthAddress.validate(owner))
-          return owner.toLowerCase() === authAddress.toLowerCase()
-        throw new TypeError('Invalid owner response')
-      } catch (error) {
-        // Error messages and request objects may include the service credential.
-        logger.warn('Fresh world ownership lookup failed', {
-          status: status ?? 'no response',
-          errorClass: error instanceof Error ? error.constructor.name : 'Unknown'
+      const name = worldName.toLowerCase()
+      let pending = freshOwners.get(name)
+      if (!pending) {
+        permissionsCache.delete(permissionsUrl(name))
+        pending = fetchFreshOwner(name).finally(() => {
+          freshOwners.delete(name)
+          permissionsCache.delete(permissionsUrl(name))
         })
-        throw new ServiceUnavailableError('World ownership is temporarily unavailable')
+        freshOwners.set(name, pending)
       }
+      // Share only the pending lookup. Each caller checks its own wallet.
+      return (await pending) === authAddress.toLowerCase()
     }
 
     const permissions = await fetchWorldActionPermissions(worldName, options)
@@ -268,12 +288,35 @@ export async function createWorldsComponent(
     return permissions.owner.toLowerCase() === authAddress.toLowerCase()
   }
 
+  /** Stored grants are independent of ownership. Never cache a partial response as a complete one. */
+  async function readGrantPermissions(
+    worldName: string,
+    options?: ScenePermissionOptions
+  ): Promise<(PermissionsOverWorld & { ownerUnavailable?: boolean }) | undefined> {
+    try {
+      return await fetchWorldActionPermissions(worldName, options)
+    } catch (error) {
+      if (!(error instanceof ServiceUnavailableError) || error.upstreamStatus !== 503) throw error
+      const url = `${permissionsUrl(worldName)}?include_owner=false`
+      let pending = pendingGrants.get(url)
+      if (!pending || options?.skipCache) {
+        pending = fetchWorldJson<StoredGrants>(url).finally(() => {
+          if (pendingGrants.get(url) === pending) pendingGrants.delete(url)
+        })
+        pendingGrants.set(url, pending)
+      }
+      const stored = await pending
+      if (stored?.owner_included !== false || !stored.permissions) throw error
+      return { permissions: stored.permissions, ownerUnavailable: true }
+    }
+  }
+
   async function hasWorldStreamingPermission(
     authAddress: string,
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<boolean> {
-    const permissionsOverWorld = await fetchWorldActionPermissions(worldName, options)
+    const permissionsOverWorld = await readGrantPermissions(worldName, options)
     const lowerAuthAddress = authAddress.toLowerCase()
 
     return (
@@ -287,13 +330,57 @@ export async function createWorldsComponent(
     worldName: string,
     options?: ScenePermissionOptions
   ): Promise<boolean> {
-    const permissionsOverWorld = await fetchWorldActionPermissions(worldName, options)
+    const permissionsOverWorld = await readGrantPermissions(worldName, options)
     const lowerAuthAddress = authAddress.toLowerCase()
 
     return (
       permissionsOverWorld?.permissions?.deployment.type === PermissionType.AllowList &&
       permissionsOverWorld.permissions.deployment.wallets.some((wallet) => wallet.toLowerCase() === lowerAuthAddress)
     )
+  }
+
+  /** Only cache complete ordered pages. All pages share the same request deadline. */
+  async function readPermissionPages(
+    url: string,
+    field: 'parcels' | 'addresses',
+    options: RequestInit = {}
+  ): Promise<string[] | undefined> {
+    const signal = AbortSignal.timeout(requestTimeout)
+    const values = new Set<string>()
+    let total: number | undefined
+    try {
+      do {
+        const pageUrl = values.size ? `${url}?offset=${values.size}` : url
+        const response = await fetch.fetch(pageUrl, { ...options, signal })
+        if (!response.ok) {
+          await response.body?.cancel().catch(() => undefined)
+          if (field === 'parcels' && response.status === 404 && !values.size) return undefined
+          throw new ServiceUnavailableError(`Failed to fetch permission ${field}: HTTP ${response.status}`)
+        }
+        const page: { total: number; parcels?: string[]; addresses?: string[] } = await response.json()
+        const items = page[field] ?? []
+        if (
+          !Number.isSafeInteger(page.total) ||
+          page.total < 0 ||
+          !Array.isArray(items) ||
+          (total !== undefined && total !== page.total) ||
+          (!items.length && page.total > 0)
+        ) {
+          throw new ServiceUnavailableError('Incomplete world permissions')
+        }
+        total = page.total
+        for (const item of items) {
+          if (typeof item !== 'string' || !item || values.has(item) || values.size >= total) {
+            throw new ServiceUnavailableError('Inconsistent world permissions')
+          }
+          values.add(item)
+        }
+      } while (values.size < total)
+      return [...values]
+    } catch (error) {
+      if (error instanceof ServiceUnavailableError) throw error
+      throw new ServiceUnavailableError('World permissions are temporarily unavailable')
+    }
   }
 
   async function getWorldParcelPermissions(
@@ -308,16 +395,7 @@ export async function createWorldsComponent(
         forceRefresh: options?.skipCache,
         context: async () => {
           const url = `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions/${encodeURIComponent(permissionName)}/address/${encodeURIComponent(address.toLowerCase())}/parcels`
-          const response = await fetch.fetch(url)
-          if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined)
-            if (response.status === 404) {
-              return undefined
-            }
-            throw new Error(`Error getting ${url}, status: ${response.status}`)
-          }
-          const result = (await response.json()) as { total: number; parcels: string[] }
-          return result?.parcels ?? []
+          return readPermissionPages(url, 'parcels')
         }
       }
     )
@@ -341,19 +419,11 @@ export async function createWorldsComponent(
           }
 
           const url = `${worldContentUrl}/world/${encodeURIComponent(worldName.toLowerCase())}/permissions/${encodeURIComponent(permissionName)}/parcels`
-          const response = await fetch.fetch(url, {
+          return readPermissionPages(url, 'addresses', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ parcels })
           })
-
-          if (!response.ok) {
-            await response.body?.cancel().catch(() => undefined)
-            throw new Error(`Failed to fetch parcel permission addresses: HTTP ${response.status}`)
-          }
-
-          const result = (await response.json()) as { total: number; addresses: string[] }
-          return result.addresses ?? []
         }
       }
     )
@@ -387,15 +457,20 @@ export async function createWorldsComponent(
   }
 
   async function hasWorldAccessPermission(authAddress: string, worldName: string): Promise<boolean> {
-    const permissionsOverWorld = await fetchWorldActionPermissions(worldName)
+    const permissionsOverWorld = await readGrantPermissions(worldName)
     const { permissions, owner } = permissionsOverWorld ?? {}
 
-    return (
+    const allowed =
       owner?.toLowerCase() === authAddress.toLowerCase() ||
       permissions?.access.type === PermissionType.Unrestricted ||
       (permissions?.access.type === PermissionType.AllowList &&
         permissions.access.wallets.some((wallet) => wallet.toLowerCase() === authAddress.toLowerCase()))
-    )
+    // A restricted world might still be accessible to its owner. A provider outage
+    // cannot establish that this wallet is not the owner.
+    if (!allowed && permissionsOverWorld?.ownerUnavailable) {
+      throw new ServiceUnavailableError('World ownership is temporarily unavailable')
+    }
+    return allowed
   }
 
   /**

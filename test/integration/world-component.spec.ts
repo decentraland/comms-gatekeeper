@@ -122,7 +122,8 @@ describe('WorldComponent', () => {
       const result = await worldsComponent.hasWorldStreamingPermission('0xuseraddress', 'test-world')
       expect(result).toBe(true)
       expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-        forceRefresh: undefined
+        forceRefresh: undefined,
+        ignoreFetchAbort: true
       })
     })
 
@@ -308,7 +309,8 @@ describe('WorldComponent', () => {
         const result = await worldsComponent.hasWorldAccessPermission('0xowneraddress', 'test-world')
         expect(result).toBe(true)
         expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-          forceRefresh: undefined
+          forceRefresh: undefined,
+          ignoreFetchAbort: true
         })
       })
     })
@@ -335,7 +337,8 @@ describe('WorldComponent', () => {
         const result = await worldsComponent.hasWorldAccessPermission('0xanyuser', 'test-world')
         expect(result).toBe(true)
         expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-          forceRefresh: undefined
+          forceRefresh: undefined,
+          ignoreFetchAbort: true
         })
       })
     })
@@ -364,7 +367,8 @@ describe('WorldComponent', () => {
           const result = await worldsComponent.hasWorldAccessPermission('0xuseRaddress', 'test-world')
           expect(result).toBe(true)
           expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-            forceRefresh: undefined
+            forceRefresh: undefined,
+            ignoreFetchAbort: true
           })
         })
       })
@@ -392,7 +396,8 @@ describe('WorldComponent', () => {
           const result = await worldsComponent.hasWorldAccessPermission('0xuseraddress', 'test-world')
           expect(result).toBe(false)
           expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-            forceRefresh: undefined
+            forceRefresh: undefined,
+            ignoreFetchAbort: true
           })
         })
       })
@@ -421,7 +426,8 @@ describe('WorldComponent', () => {
         const result = await worldsComponent.hasWorldAccessPermission('0xUserAddress', 'test-world')
         expect(result).toBe(false)
         expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-          forceRefresh: undefined
+          forceRefresh: undefined,
+          ignoreFetchAbort: true
         })
       })
     })
@@ -435,7 +441,8 @@ describe('WorldComponent', () => {
         const result = await worldsComponent.hasWorldAccessPermission('0xUserAddress', 'test-world')
         expect(result).toBe(false)
         expect(mockFetch).toHaveBeenCalledWith('https://world-content.test/world/test-world/permissions', {
-          forceRefresh: undefined
+          forceRefresh: undefined,
+          ignoreFetchAbort: true
         })
       })
     })

@@ -376,6 +376,34 @@ describe('RoomMetadataSyncComponent', () => {
       })
     })
 
+    describe('and the world admin list is incomplete', () => {
+      beforeEach(() => {
+        livekit.getRoomMetadataFromRoomName.mockReturnValue({
+          sceneId: 'scene-id',
+          worldName: 'test-world',
+          realmName: 'test-realm',
+          roomType: RoomType.WORLD
+        })
+        places.getWorldScenePlaceByEntityId.mockResolvedValue(mockPlace)
+        sceneAdmins.getAdminsAndExtraAddresses.mockResolvedValueOnce({
+          partial: true,
+          admins: new Set(),
+          extraAddresses: new Set(),
+          addresses: new Set()
+        })
+      })
+
+      it('should preserve the existing metadata and let the next webhook retry', async () => {
+        await component.updateRoomMetadataForRoom(mockRoom)
+        expect(livekit.updateRoomMetadata).not.toHaveBeenCalled()
+        await component.updateRoomMetadataForRoom(mockRoom)
+        expect(livekit.updateRoomMetadata).toHaveBeenCalledWith('test-room', {
+          bannedAddresses: ['0xban1'],
+          sceneAdmins: ['0xadmin1']
+        })
+      })
+    })
+
     describe('and the place lookup fails followed by a successful retry', () => {
       beforeEach(async () => {
         livekit.getRoomMetadataFromRoomName.mockReturnValue({
