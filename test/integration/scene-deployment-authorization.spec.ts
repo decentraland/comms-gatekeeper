@@ -35,6 +35,24 @@ test('Scene deployment authorization', ({ components, spyComponents }) => {
     jest.restoreAllMocks()
   })
 
+  describe('when signed realm metadata contains a separator', () => {
+    beforeEach(() => {
+      metadata.realm.serverName = 'invalid:realm'
+    })
+
+    it('should reject the request before resolving a deployment', async () => {
+      const response = await makeRequest(
+        components.localFetch,
+        '/cast/generate-stream-link',
+        { method: 'GET', metadata },
+        owner
+      )
+      expect(response.status).toBe(400)
+      expect(await response.json()).toEqual({ error: 'Invalid realm name' })
+      expect(spyComponents.places.resolveScenePlace).not.toHaveBeenCalled()
+    })
+  })
+
   describe.each([
     ['POST', '/scene-admin', 'admin'],
     ['DELETE', '/scene-admin', 'admin'],

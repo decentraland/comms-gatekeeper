@@ -13,6 +13,7 @@ import {
 } from 'livekit-server-sdk'
 import { createHmac } from 'crypto'
 import { RoomType } from '@dcl/schemas'
+import { isSceneRoomPart, validateSceneRoomPart } from '../logic/scene-room'
 import { AppComponents, Permissions } from '../types'
 import {
   GetRoomNameParams,
@@ -241,6 +242,8 @@ export async function createLivekitComponent(
   }
 
   function getSceneRoomName(realmName: string, sceneId: string): string {
+    validateSceneRoomPart(realmName, 'realm name')
+    validateSceneRoomPart(sceneId, 'scene ID')
     return `${sceneRoomPrefix}${realmName}:${sceneId}`
   }
 
@@ -282,7 +285,11 @@ export async function createLivekitComponent(
 
     // Scene room: {sceneRoomPrefix}{realmName}:{sceneId}
     if (roomName.startsWith(sceneRoomPrefix)) {
-      const [realmName, sceneId] = roomName.replace(sceneRoomPrefix, '').split(':')
+      const parts = roomName.slice(sceneRoomPrefix.length).split(':')
+      const [realmName, sceneId] = parts
+      if (parts.length !== 2 || !isSceneRoomPart(realmName) || !isSceneRoomPart(sceneId)) {
+        return { roomType: RoomType.UNKNOWN }
+      }
       return { realmName, sceneId, roomType: RoomType.SCENE }
     }
 

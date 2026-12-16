@@ -365,6 +365,44 @@ describe('when getting a world scene room name', () => {
   })
 })
 
+describe.each(['', '  ', 'a:b', 'a\nb', 'a\u0000b', 'a\u007fb'])(
+  'when a scene room component is invalid (%j)',
+  (part) => {
+    it('should reject the realm name', () => {
+      expect(() => livekitComponent.getSceneRoomName(part, 'scene')).toThrow('Invalid realm name')
+    })
+
+    it('should reject the scene ID', () => {
+      expect(() => livekitComponent.getSceneRoomName('main', part)).toThrow('Invalid scene ID')
+    })
+  }
+)
+
+describe.each(['main', 'main:', ':id', 'main:id:', 'main:id:extra', 'ma\nin:id', 'main:i\td'])(
+  'when a stored scene room has malformed components (%j)',
+  (suffix) => {
+    it('should return unknown without any scene or realm metadata', () => {
+      expect(livekitComponent.getRoomMetadataFromRoomName(`scene-${suffix}`)).toEqual({ roomType: RoomType.UNKNOWN })
+    })
+  }
+)
+
+describe.each([
+  ['main', 'bafkreiscene'],
+  ['LocalPreview', 'b64-preview-scene'],
+  ['Realm_2.test', 'scene-id']
+])('when building a room for %s and %s', (realmName, sceneId) => {
+  it('should preserve both identifiers on parsing', () => {
+    expect(livekitComponent.getRoomMetadataFromRoomName(livekitComponent.getSceneRoomName(realmName, sceneId))).toEqual(
+      {
+        roomType: RoomType.SCENE,
+        realmName,
+        sceneId
+      }
+    )
+  })
+})
+
 describe('when getting a scene room name', () => {
   it('should return scene room name with prefix', () => {
     const realmName = 'test-realm'

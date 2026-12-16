@@ -263,6 +263,7 @@ paths:
       summary: Get scene communication adapter
       description: |
         Generates LiveKit credentials for a user to join a scene's communication room.
+        The signed realmName and sceneId must be nonblank and contain no colons or control characters.
         This endpoint handles authentication, blacklist checking, scene ban verification,
         and generates appropriate permissions for the user.
         Requires Signed Fetch authentication from decentraland-kernel-scene.
@@ -334,6 +335,7 @@ paths:
       summary: Get authoritative server scene communication adapter
       description: |
         Issues scene-room credentials to the configured authoritative server identity.
+        The signed realm.serverName and sceneId must be nonblank and contain no colons or control characters.
         Requires signed-fetch entity sceneId and realm metadata. Authoritative servers must request
         the active entity; old deployment IDs are never remapped into another server room.
         Only a 409 carrying STALE_SCENE_DEPLOYMENT tells the caller to stop the runtime.
@@ -447,6 +449,7 @@ paths:
           in: query
           description: |
             Identifies the realm for scene rooms, defaulting to "main" for a pointer lookup.
+            The value must be nonblank and contain no colons or control characters.
             Used alone, it is treated as a World name and must end with .eth.
           required: false
           schema:

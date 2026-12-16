@@ -1,4 +1,5 @@
 import { IHttpServerComponent } from '@dcl/core-commons'
+import { validateSceneRoomPart } from '../../logic/scene-room'
 import { HandlerContextWithPath } from '../../types'
 import { InvalidRequestError } from '../../types/errors'
 
@@ -38,6 +39,10 @@ export async function getSceneParticipantsHandler(
   const pointer = url.searchParams.get('pointer')
   const sceneId = url.searchParams.get('scene_id')
   let realmName = url.searchParams.get('realm_name')
+
+  if (realmName !== null) {
+    validateSceneRoomPart(realmName, 'realm name')
+  }
 
   if (sceneId !== null && (!realmName || pointer !== null || !/^[a-zA-Z0-9]{1,128}$/.test(sceneId))) {
     throw new InvalidRequestError('A valid scene_id requires realm_name without pointer')

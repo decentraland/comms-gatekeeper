@@ -45,6 +45,27 @@ test('POST /get-scene-adapter', ({ components, stubComponents }) => {
     stubComponents.livekit.getSceneRoomName.mockReturnValue(`test-realm:test-scene`)
   })
 
+  describe.each([{ realmName: 'a:b' }, { realmName: 'a\nb' }, { sceneId: 'a:b' }])(
+    'when signed metadata has an invalid room component %j',
+    (overrides) => {
+      beforeEach(() => {
+        metadata = { ...metadata, ...overrides }
+      })
+
+      it('should reject the request before resolving a place or issuing credentials', async () => {
+        const response = await makeRequest(
+          components.localFetch,
+          '/get-scene-adapter',
+          { method: 'POST', metadata },
+          owner
+        )
+        expect(response.status).toBe(400)
+        expect(stubComponents.places.resolveScenePlace).not.toHaveBeenCalled()
+        expect(stubComponents.livekit.generateCredentials).not.toHaveBeenCalled()
+      })
+    }
+  )
+
   describe('when user is platform-banned', () => {
     beforeEach(() => {
       stubComponents.userModeration.getActiveBanForConnection.mockResolvedValue({ isBanned: true })

@@ -8,6 +8,14 @@ test('GET /scene-participants', ({ components, stubComponents, spyComponents }) 
     { identity: '0xabcdef1234567890abcdef1234567890abcdef12', metadata: '{}' }
   ] as unknown as ParticipantInfo[]
 
+  describe.each(['a%3Ab', 'a%0Ab', '%20'])('when the realm query is malformed (%s)', (realm) => {
+    it('should reject the lookup before consulting LiveKit', async () => {
+      const response = await components.localFetch.fetch(`/scene-participants?pointer=10,20&realm_name=${realm}`)
+      expect(response.status).toBe(400)
+      expect(stubComponents.livekit.getRoomInfo).not.toHaveBeenCalled()
+    })
+  })
+
   describe('when requesting participants for a scene room', () => {
     const pointer = '10,20'
     const realmName = 'main'
