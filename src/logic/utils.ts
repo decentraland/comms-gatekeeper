@@ -9,7 +9,7 @@ import { validateSceneRoomPart } from './scene-room'
 function validateRoomMetadata(realmName: unknown, sceneId: unknown): void {
   validateSceneRoomPart(realmName, 'realm name')
   // Some signed operations only need the realm. Handlers that require a scene check its presence.
-  if (sceneId !== undefined) {
+  if (sceneId !== undefined && sceneId !== null) {
     validateSceneRoomPart(sceneId, 'scene ID')
   }
 }
@@ -77,7 +77,8 @@ export async function oldValidate<T extends string>(
 }
 
 export async function validate<T extends string>(
-  context: HandlerContextWithPath<'fetch' | 'config', T>
+  context: HandlerContextWithPath<'fetch' | 'config', T>,
+  target: 'room' | 'place' = 'room'
 ): Promise<Omit<AuthData, 'realmName'>> {
   const { config, fetch } = context.components
 
@@ -101,7 +102,13 @@ export async function validate<T extends string>(
     throw new UnauthorizedError('Access denied, invalid signed-fetch request, no realm')
   }
 
-  validateRoomMetadata(realm.serverName, sceneId)
+  const isWorld = !!realm.hostname?.includes('worlds-content-server')
+  // Place-only requests select Genesis City land by parcel, even on unnamed custom realms.
+  if (target === 'room') {
+    validateRoomMetadata(realm.serverName, sceneId)
+  } else if (isWorld) {
+    validateSceneRoomPart(realm.serverName, 'realm name')
+  }
   const identity = verification.auth.toLowerCase()
 
   return {
@@ -109,7 +116,7 @@ export async function validate<T extends string>(
     sceneId,
     parcel,
     realm,
-    isWorld: !!realm.hostname?.includes('worlds-content-server'),
+    isWorld,
     deviceIdentifier
   }
 }

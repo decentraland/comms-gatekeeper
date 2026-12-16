@@ -135,6 +135,50 @@ test('GET /scene-admin - lists all active administrators for scenes', ({ compone
     jest.restoreAllMocks()
   })
 
+  describe.each([
+    { serverName: '', sceneId: null },
+    { serverName: undefined, sceneId: '' },
+    { serverName: 'main', sceneId: null }
+  ])('when a parcel-only request has optional metadata %j', ({ serverName, sceneId }) => {
+    beforeEach(() => {
+      jest.spyOn(handlersUtils, 'validate').mockRestore()
+    })
+
+    it('should resolve Genesis City by parcel without requiring a room', async () => {
+      const response = await makeRequest(
+        components.localFetch,
+        '/scene-admin',
+        {
+          method: 'GET',
+          metadata: { ...metadataLand, realm: { ...metadataLand.realm, serverName }, sceneId }
+        },
+        owner
+      )
+      expect(response.status).toBe(200)
+      expect(stubComponents.places.getPlaceByParcel).toHaveBeenCalledWith(metadataLand.parcel)
+    })
+  })
+
+  describe('when a world place has no server name', () => {
+    beforeEach(() => {
+      jest.spyOn(handlersUtils, 'validate').mockRestore()
+    })
+
+    it('should reject the lookup before resolving a world', async () => {
+      const response = await makeRequest(
+        components.localFetch,
+        '/scene-admin',
+        {
+          method: 'GET',
+          metadata: { ...metadataWorld, realm: { ...metadataWorld.realm, serverName: '' } }
+        },
+        owner
+      )
+      expect(response.status).toBe(400)
+      expect(stubComponents.places.getWorldScenePlace).not.toHaveBeenCalled()
+    })
+  })
+
   it('returns 200 with a list of scene admins when user has land permission', async () => {
     const { localFetch } = components
 

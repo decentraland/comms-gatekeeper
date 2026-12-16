@@ -263,7 +263,7 @@ paths:
       summary: Get scene communication adapter
       description: |
         Generates LiveKit credentials for a user to join a scene's communication room.
-        The signed realmName and sceneId must be nonblank and contain no colons or control characters.
+        The signed realmName and sceneId must be nonempty, with no surrounding whitespace, colons, control characters or Unicode format characters.
         This endpoint handles authentication, blacklist checking, scene ban verification,
         and generates appropriate permissions for the user.
         Requires Signed Fetch authentication from decentraland-kernel-scene.
@@ -335,7 +335,7 @@ paths:
       summary: Get authoritative server scene communication adapter
       description: |
         Issues scene-room credentials to the configured authoritative server identity.
-        The signed realm.serverName and sceneId must be nonblank and contain no colons or control characters.
+        The signed realm.serverName and sceneId must be nonempty, with no surrounding whitespace, colons, control characters or Unicode format characters.
         Requires signed-fetch entity sceneId and realm metadata. Authoritative servers must request
         the active entity; old deployment IDs are never remapped into another server room.
         Only a 409 carrying STALE_SCENE_DEPLOYMENT tells the caller to stop the runtime.
@@ -440,16 +440,17 @@ paths:
             pattern: '^-?\d{1,3},-?\d{1,3}$'
         - name: scene_id
           in: query
-          description: Exact scene entity ID. Requires realm_name and cannot be combined with pointer.
+          description: Exact scene entity ID. Preview realms also accept b64- IDs. Requires realm_name and cannot be combined with pointer.
           required: false
           schema:
             type: string
-            pattern: '^[a-zA-Z0-9]{1,128}$'
+            maxLength: 128
+            pattern: '^([a-zA-Z0-9]+|b64-[a-zA-Z0-9+/_-]+={0,2})$'
         - name: realm_name
           in: query
           description: |
             Identifies the realm for scene rooms, defaulting to "main" for a pointer lookup.
-            The value must be nonblank and contain no colons or control characters.
+            The value must be nonempty, with no surrounding whitespace, colons, control characters or Unicode format characters.
             Used alone, it is treated as a World name and must end with .eth.
           required: false
           schema:

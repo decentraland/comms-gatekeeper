@@ -46,6 +46,12 @@ test('GET /scene-participants', ({ components, stubComponents, spyComponents }) 
         stubComponents.livekit.listRoomParticipants.mockResolvedValue(mockParticipants)
       })
 
+      it('should default an empty realm to main for pointer lookups', async () => {
+        const response = await components.localFetch.fetch(`/scene-participants?pointer=${pointer}&realm_name=`)
+        expect(response.status).toBe(200)
+        expect(stubComponents.livekit.getSceneRoomName).toHaveBeenCalledWith('main', sceneId)
+      })
+
       it('should return list of participant addresses', async () => {
         const response = await components.localFetch.fetch(
           `/scene-participants?pointer=${pointer}&realm_name=${realmName}`
@@ -136,6 +142,23 @@ test('GET /scene-participants', ({ components, stubComponents, spyComponents }) 
       sceneId = 'QmHistoricalScene'
     })
 
+    describe('and a preview realm supplies a Base64 scene ID', () => {
+      beforeEach(() => {
+        sceneId = 'b64-c2NlbmU='
+        stubComponents.livekit.isPreviewRealmName.mockReturnValueOnce(true)
+        stubComponents.livekit.getSceneRoomName.mockReturnValueOnce('preview-room')
+        stubComponents.livekit.getRoomInfo.mockResolvedValueOnce(null)
+      })
+
+      it('should preserve the preview ID including its padding', async () => {
+        const response = await components.localFetch.fetch(
+          `/scene-participants?scene_id=${encodeURIComponent(sceneId)}&realm_name=LocalPreview`
+        )
+        expect(response.status).toBe(200)
+        expect(stubComponents.livekit.getSceneRoomName).toHaveBeenCalledWith('LocalPreview', sceneId)
+      })
+    })
+
     describe('and the realm is in Genesis City', () => {
       let realmName: string
       let roomName: string
@@ -193,15 +216,18 @@ test('GET /scene-participants', ({ components, stubComponents, spyComponents }) 
       })
     })
 
-    it.each(['scene_id=scene123', 'scene_id=&realm_name=main', 'scene_id=invalid-scene&realm_name=main'])(
-      'should reject an invalid exact-room query %s',
-      async (query) => {
-        const response = await components.localFetch.fetch(`/scene-participants?${query}`)
+    it.each([
+      'scene_id=scene123',
+      'scene_id=&realm_name=main',
+      'scene_id=invalid-scene&realm_name=main',
+      'scene_id=b64-preview-scene&realm_name=main',
+      'scene_id=b64-preview-scene&realm_name=example.eth'
+    ])('should reject an invalid exact-room query %s', async (query) => {
+      const response = await components.localFetch.fetch(`/scene-participants?${query}`)
 
-        expect(response.status).toBe(400)
-        expect(stubComponents.livekit.listRoomParticipants).not.toHaveBeenCalled()
-      }
-    )
+      expect(response.status).toBe(400)
+      expect(stubComponents.livekit.listRoomParticipants).not.toHaveBeenCalled()
+    })
 
     describe('and a pointer is also supplied', () => {
       it('should reject the ambiguous query', async () => {

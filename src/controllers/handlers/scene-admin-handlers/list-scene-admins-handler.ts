@@ -29,7 +29,7 @@ export async function listSceneAdminsHandler(
   const {
     parcel,
     realm: { hostname, serverName }
-  } = await validate(ctx)
+  } = await validate(ctx, 'place')
   const authoritativeServerIdentity = await config.getString('AUTHORITATIVE_SERVER_ADDRESS')
   const isAuthoritativeServerIdentity =
     authoritativeServerIdentity && authenticatedAddress.toLowerCase() === authoritativeServerIdentity.toLowerCase()

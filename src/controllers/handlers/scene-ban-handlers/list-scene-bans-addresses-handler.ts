@@ -25,7 +25,7 @@ export async function listSceneBansAddressesHandler(
     parcel,
     realm: { serverName: realmName },
     isWorld: isWorld
-  } = await validate(ctx)
+  } = await validate(ctx, 'place')
   const authenticatedAddress = verification.auth
 
   // Get pagination parameters from URL
