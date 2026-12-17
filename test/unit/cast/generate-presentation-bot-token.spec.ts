@@ -1,3 +1,5 @@
+import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
+import { createDenyListMockedComponent } from '../../mocks/denylist-mock'
 import { createCastComponent } from '../../../src/logic/cast/cast'
 import { ICastComponent } from '../../../src/logic/cast/types'
 import { InvalidStreamingKeyError, ExpiredStreamingKeyError } from '../../../src/logic/cast/errors'
@@ -45,6 +47,8 @@ describe('when generating a presentation bot token', () => {
     })
 
     castComponent = createCastComponent({
+      worlds: createWorldsMockedComponent(),
+      denyList: createDenyListMockedComponent(),
       livekit: mockLivekit,
       logs: mockLogs,
       sceneStreamAccessManager: mockSceneStreamAccessManager,
@@ -61,7 +65,7 @@ describe('when generating a presentation bot token', () => {
       await castComponent.generatePresentationBotToken('valid-stream-key')
 
       expect(mockLivekit.generateCredentials).toHaveBeenCalledWith(
-        expect.stringMatching(/^presentation-bot:scene-test-realm:bafkreiscene123:[0-9a-f-]+$/),
+        expect.stringMatching(/^presentation-bot:access-123:[0-9a-f-]+$/),
         'scene-test-realm:bafkreiscene123',
         expect.objectContaining({
           canPublish: true,

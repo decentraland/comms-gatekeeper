@@ -1,3 +1,5 @@
+import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
+import { createDenyListMockedComponent } from '../../mocks/denylist-mock'
 import { Room } from 'livekit-server-sdk'
 import { createCastComponent } from '../../../src/logic/cast/cast'
 import { ICastComponent } from '../../../src/logic/cast/types'
@@ -59,6 +61,8 @@ describe('when managing presenters', () => {
     mockLogs = createLoggerMockedComponent()
 
     castComponent = createCastComponent({
+      worlds: createWorldsMockedComponent(),
+      denyList: createDenyListMockedComponent(),
       livekit: mockLivekit,
       logs: mockLogs,
       sceneStreamAccessManager: mockSceneStreamAccessManager,

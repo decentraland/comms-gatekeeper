@@ -1,3 +1,5 @@
+import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
+import { createDenyListMockedComponent } from '../../mocks/denylist-mock'
 import { FOUR_DAYS } from '../../../src/logic/time'
 import { IngressInfo } from 'livekit-server-sdk'
 import { createCastComponent } from '../../../src/logic/cast/cast'
@@ -93,6 +95,8 @@ describe('when generating a stream link', () => {
     mockUserModeration = createUserModerationMockedComponent()
 
     castComponent = createCastComponent({
+      worlds: createWorldsMockedComponent(),
+      denyList: createDenyListMockedComponent(),
       livekit: mockLivekit,
       logs: mockLogs,
       sceneStreamAccessManager: mockSceneStreamAccessManager,

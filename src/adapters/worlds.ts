@@ -570,6 +570,10 @@ export async function createWorldsComponent(
     hasWorldOwnerPermission,
     hasWorldStreamingPermission,
     hasWorldDeployPermission,
+    async isWorldPublic(worldName: string) {
+      const policy = await fetchWorldJson<StoredGrants>(`${permissionsUrl(worldName)}?include_owner=false`)
+      return policy?.owner_included === false && policy.permissions?.access?.type === PermissionType.Unrestricted
+    },
     hasWorldAccessPermission,
     getWorldParcelPermissions,
     getWorldParcelPermissionAddresses

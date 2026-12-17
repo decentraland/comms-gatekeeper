@@ -1,5 +1,12 @@
 ARG RUN
 
+FROM golang:1.26-alpine AS relay
+WORKDIR /relay
+COPY cast-relay/go.mod cast-relay/go.sum ./
+RUN go mod download
+COPY cast-relay/ ./
+RUN CGO_ENABLED=0 go test -mod=readonly ./... && CGO_ENABLED=0 go build -mod=readonly -trimpath -o /cast-relay .
+
 FROM node:24-alpine@sha256:0b019592717d952c939500c73f855a8441f7b6d0b9ad4b4cdcaf086c7de477c4 as builderenv
 
 WORKDIR /app
@@ -32,6 +39,8 @@ ENV CURRENT_VERSION=${CURRENT_VERSION:-Unknown}
 
 WORKDIR /app
 COPY --from=builderenv /app /app
+COPY --from=relay /cast-relay /usr/local/bin/cast-relay
+ENV CAST_RELAY_BIN=/usr/local/bin/cast-relay
 
 RUN echo "" > /app/.env
 

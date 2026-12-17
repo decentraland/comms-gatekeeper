@@ -1991,9 +1991,9 @@ paths:
         instead of selecting an arbitrary scene.
 
         Requires Signed Fetch authentication from a wallet (a `decentraland-kernel-scene` signer is
-        rejected: viewers are end users, not scenes). A verified wallet is required because
-        watchers join the scene's real comms room, so both scene bans and platform bans are
-        enforced against it — either one is rejected with `403`.
+        rejected). Watchers join a separate media-only room. They cannot publish audio,
+        video or data packets. Worlds must have unrestricted access, including for the owner.
+        Scene bans, platform bans and the deny list apply to the authenticated wallet.
       security:
         - SignedFetch: []
       requestBody:
@@ -2040,7 +2040,7 @@ paths:
               schema:
                 $ref: './schemas.yaml#/components/schemas/ErrorResponse'
         '403':
-          description: Forbidden - The watcher has an active platform ban (or last connected from a banned device), or is banned from the scene
+          description: Forbidden - Private world, deny-listed wallet, platform ban, or scene ban
           content:
             application/json:
               schema:

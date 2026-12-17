@@ -39,7 +39,7 @@ export interface ICastComponent {
   validateStreamerToken(streamingKey: string, identity: string): Promise<ValidateStreamerTokenResult>
 
   /**
-   * Generates watcher credentials by resolving a location to a room.
+   * Generates subscribe-only credentials for the isolated audience room of a public broadcast.
    * @param location - Parcel coordinates or world name
    * @param identity - Display name for the watcher
    * @param watcherAddress - Authenticated wallet of the watcher; scene bans are enforced against it
@@ -47,7 +47,7 @@ export interface ICastComponent {
    * @returns LiveKit credentials with place name
    * @throws {NoActiveStreamError} If no active stream exists for the location
    * @throws {ExpiredStreamAccessError} If the stream access has expired
-   * @throws {ForbiddenError} If the watcher is banned from the scene
+   * @throws {ForbiddenError} If the World is private or the watcher is banned or deny-listed
    */
   generateWatcherCredentialsByLocation(
     location: string,

@@ -660,6 +660,33 @@ describe('when generating credentials', () => {
       expect(accessTokenToJwtSpy).toHaveBeenCalled()
     })
 
+    it('should sign a subscribe-only grant without any source or data publishing permissions', async () => {
+      accessTokenToJwtSpy.mockRestore()
+      const { token } = await livekitComponent.generateCredentials(
+        identity,
+        'cast-view:place:access',
+        {
+          cast: [],
+          canPublish: false,
+          canSubscribe: true,
+          canPublishData: false,
+          canUpdateOwnMetadata: false,
+          hidden: true
+        },
+        false
+      )
+      const { video } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+      expect(video).toMatchObject({
+        room: 'cast-view:place:access',
+        canPublish: false,
+        canSubscribe: true,
+        canPublishData: false,
+        canUpdateOwnMetadata: false,
+        hidden: true
+      })
+      expect(video.canPublishSources).toBeUndefined()
+    })
+
     it('should give tokens the five-minute default lifetime', async () => {
       accessTokenToJwtSpy.mockRestore()
 

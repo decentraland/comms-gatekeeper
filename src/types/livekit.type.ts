@@ -44,6 +44,8 @@ export type CredentialOptions = {
 export type ILivekitComponent = IBaseComponent & {
   isLocalPreview: (realmName: string | undefined) => boolean
   isPreviewRealmName: (realmName: string | undefined) => boolean
+  getBroadcastIngress: (id: string, room: string) => Promise<string | undefined>
+  listBroadcastRooms: () => Promise<string[]>
   deleteRoom: (roomName: string) => Promise<void>
   buildConnectionUrl: (url: string, token: string) => string
   /**

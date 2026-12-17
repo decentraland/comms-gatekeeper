@@ -57,15 +57,27 @@ export function createCastComponent(
     | 'places'
     | 'config'
     | 'sceneBanManager'
+    | 'worlds'
+    | 'denyList'
     | 'userModeration'
   >
 ): ICastComponent {
-  const { livekit, logs, sceneStreamAccessManager, sceneManager, places, config, sceneBanManager, userModeration } =
-    components
+  const {
+    livekit,
+    logs,
+    sceneStreamAccessManager,
+    sceneManager,
+    places,
+    config,
+    sceneBanManager,
+    userModeration,
+    worlds,
+    denyList
+  } = components
   const logger = logs.getLogger('cast')
 
   /**
-   * Rejects the request when the given wallet has an active platform ban.
+   * Rejects platform bans and deny-listed wallets before issuing Cast credentials.
    *
    * No cast client sends a device id today, so in practice the gate falls back to the device
    * recorded for the address; cast never records one, so cast-only wallets match on address.
@@ -74,7 +86,7 @@ export function createCastComponent(
    * @param deviceIdentifier - Device id from signed-fetch metadata, when the caller sends one.
    * @throws {ForbiddenError} If the address is platform-banned.
    */
-  async function assertNoActivePlatformBan(walletAddress: string, deviceIdentifier?: string): Promise<void> {
+  async function assertPlatformAccess(walletAddress: string, deviceIdentifier?: string): Promise<void> {
     const { isBanned } = await userModeration.getActiveBanForConnection({
       address: walletAddress,
       deviceId: deviceIdentifier
@@ -83,6 +95,7 @@ export function createCastComponent(
       logger.warn(`Rejected cast credentials for platform-banned user: ${walletAddress}`)
       throw new ForbiddenError('Access denied, platform-banned user')
     }
+    if (await denyList.isDenylisted(walletAddress)) throw new ForbiddenError('Access denied, denylisted user')
   }
 
   /** Minimal place fields needed by createStreamAccess. */
@@ -186,7 +199,7 @@ export function createCastComponent(
     const { walletAddress, worldName, sceneId: requestedSceneId, realmName, deviceIdentifier } = params
 
     // Before the admin lookup, so the rejection can't double as an admin-status oracle.
-    await assertNoActivePlatformBan(walletAddress.toLowerCase(), deviceIdentifier)
+    await assertPlatformAccess(walletAddress.toLowerCase(), deviceIdentifier)
 
     const { sceneId, place } = await places.resolveScenePlace(requestedSceneId, worldName, params.parcel)
     const roomId = worldName
@@ -219,7 +232,7 @@ export function createCastComponent(
     const { sceneId, realmName, walletAddress, deviceIdentifier } = params
 
     // Gated too: this branch skips the admin check and its realm name is self-asserted.
-    await assertNoActivePlatformBan(walletAddress.toLowerCase(), deviceIdentifier)
+    await assertPlatformAccess(walletAddress.toLowerCase(), deviceIdentifier)
 
     const roomId = livekit.getSceneRoomName(realmName, sceneId)
     const place: StreamAccessPlace = {
@@ -249,9 +262,10 @@ export function createCastComponent(
     }
 
     // Check if token has expired (for temporary stream links)
-    if (Date.now() >= getStreamAccessExpirationTime(streamAccess)) {
+    const expiresAt = getStreamAccessExpirationTime(streamAccess)
+    if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) {
       logger.warn(`Expired streaming token: ${streamingKey.substring(0, 8)}...`, {
-        expiredAt: new Date(getStreamAccessExpirationTime(streamAccess)).toISOString()
+        expiredAt: String(expiresAt)
       })
       throw new ExpiredStreamingKeyError()
     }
@@ -263,8 +277,8 @@ export function createCastComponent(
     const roomId = streamAccess.room_id
 
     // Generate unique internal ID for LiveKit identity (prevents collisions)
-    // Format: stream:{placeId}:{uuid}
-    const internalId = `stream:${streamAccess.place_id}:${randomUUID()}`
+    // Format: stream:{accessId}:{uuid}
+    const internalId = `stream:${streamAccess.id}:${randomUUID()}`
 
     // Create LiveKit credentials with publish permissions for the scene room
     // Use internalId as LiveKit identity (guaranteed unique)
@@ -304,60 +318,6 @@ export function createCastComponent(
   }
 
   /**
-   * Generates LiveKit credentials for a watcher (viewer).
-   * Watchers connect to the scene room with read-only permissions (can view streams but not publish).
-   *
-   * Kept off {@link ICastComponent}: it runs no ban checks, so it must stay behind
-   * {@link generateWatcherCredentialsByLocation}, which gates before calling it.
-   *
-   * @param roomId - The scene room ID to join (format: scene:${realmName}:${sceneId})
-   * @param identity - Display name for the watcher (required, provided by frontend)
-   * @returns LiveKit credentials
-   */
-  async function generateWatcherCredentials(
-    roomId: string,
-    identity: string
-  ): Promise<GenerateWatcherCredentialsResult> {
-    // Generate unique internal ID for LiveKit identity (prevents collisions)
-    // Format: watch:{roomId}:{timestamp}
-    const internalId = `watch:${roomId}:${randomUUID()}`
-
-    // Create LiveKit credentials with watch-only permissions for the scene room
-    // Use internalId as LiveKit identity (guaranteed unique)
-    // Store user's display name in metadata for UI display
-    const credentials = await livekit.generateCredentials(
-      internalId,
-      roomId,
-      {
-        canPublish: false, // Watchers cannot publish video/audio
-        canSubscribe: true, // Can watch streams and see chat
-        canUpdateOwnMetadata: false, // Prevent watchers from spoofing their role
-        cast: [] // No casting permissions
-      },
-      false, // Use production LiveKit
-      {
-        role: 'watcher',
-        displayName: identity,
-        roomId
-      }
-    )
-
-    logger.info(`Watcher credentials generated for scene room ${roomId}`, {
-      internalId,
-      displayName: identity,
-      roomId,
-      livekitUrl: credentials.url
-    })
-
-    return {
-      url: credentials.url,
-      token: credentials.token,
-      roomId,
-      identity: internalId // Return the unique internal ID
-    }
-  }
-
-  /**
    * Generates LiveKit credentials for a watcher (viewer) using location (parcel or world name).
    * Looks up the most recent active stream for the given location and validates it hasn't expired.
    * @param location - Either parcel coordinates (e.g., "20,-4") or world name (e.g., "goerliplaza.dcl.eth")
@@ -373,7 +333,7 @@ export function createCastComponent(
     deviceIdentifier?: string
   ): Promise<GenerateWatcherCredentialsResult> {
     // Before resolving the location, so an unresolvable place still rejects.
-    await assertNoActivePlatformBan(watcherAddress.toLowerCase(), deviceIdentifier)
+    await assertPlatformAccess(watcherAddress.toLowerCase(), deviceIdentifier)
 
     const isWorldName = location.toLowerCase().endsWith('.eth')
 
@@ -385,9 +345,18 @@ export function createCastComponent(
       place = await places.getPlaceByParcel(location)
     }
 
-    // Watchers join the scene's real comms room (streamAccess.room_id), so a scene-banned user
-    // must not be able to rejoin as a viewer and subscribe to participants' audio. Enforce the
-    // ban against the authenticated wallet before issuing any credentials.
+    // Cast is public-only, even for owners and allow-listed wallets. Use the resolved place.
+    if (place.world_name || place.world || isWorldName) {
+      if (
+        !place.world_name ||
+        !isWorldName ||
+        place.world_name.toLowerCase() !== location.toLowerCase() ||
+        !(await worlds.isWorldPublic(place.world_name))
+      ) {
+        throw new ForbiddenError('Cast viewing is only available in public worlds')
+      }
+    }
+
     const isBanned = await sceneBanManager.isBanned(place.id, watcherAddress.toLowerCase())
     if (isBanned) {
       logger.warn(`Rejected watcher token for banned user ${watcherAddress} at place ${place.id}`)
@@ -406,40 +375,34 @@ export function createCastComponent(
     }
 
     // Check if the stream access has expired (4 days limit for Cast2)
-    if (Date.now() >= getStreamAccessExpirationTime(streamAccess)) {
+    const expiresAt = getStreamAccessExpirationTime(streamAccess)
+    if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) {
       logger.warn(`Expired stream access for location ${location}`, {
         placeId: place.id,
         isWorldName: isWorldName ? 'true' : 'false',
-        expiredAt: new Date(getStreamAccessExpirationTime(streamAccess)).toISOString()
+        expiredAt: String(expiresAt)
       })
       throw new ExpiredStreamAccessError()
     }
 
-    // Use the room_id from the stream access
-    if (!streamAccess.room_id) {
-      throw new NoActiveStreamError(location)
-    }
-    const roomId = streamAccess.room_id
-
-    // Generate watcher credentials using the existing method
-    const credentials = await generateWatcherCredentials(roomId, identity)
-
-    // Add place name to credentials for UI display
-    const placeName = place.title || (place.world_name ? place.world_name : location)
-
-    logger.info(`Watcher credentials generated for location ${location}`, {
-      location,
-      isWorldName: isWorldName ? 'true' : 'false',
-      placeId: place.id,
-      placeName,
+    if (!streamAccess.room_id || streamAccess.place_id !== place.id) throw new NoActiveStreamError(location)
+    const roomId = `cast-view:${place.id}:${streamAccess.id}`
+    const wallet = watcherAddress.toLowerCase()
+    const credentials = await livekit.generateCredentials(
+      wallet,
       roomId,
-      identity: credentials.identity
-    })
-
-    return {
-      ...credentials,
-      placeName
-    }
+      {
+        canPublish: false,
+        canPublishData: false,
+        canSubscribe: true,
+        canUpdateOwnMetadata: false,
+        hidden: true,
+        cast: []
+      },
+      false,
+      { role: 'watcher', displayName: identity, roomId }
+    )
+    return { ...credentials, roomId, identity: wallet, placeName: place.title || place.world_name || location }
   }
 
   /**
@@ -460,7 +423,8 @@ export function createCastComponent(
       throw new InvalidStreamingKeyError()
     }
 
-    if (Date.now() >= getStreamAccessExpirationTime(streamAccess)) {
+    const expiresAt = getStreamAccessExpirationTime(streamAccess)
+    if (!Number.isFinite(expiresAt) || Date.now() >= expiresAt) {
       logger.warn(`Expired streaming key for presentation bot: ${streamingKey.substring(0, 8)}...`)
       throw new ExpiredStreamingKeyError()
     }
@@ -469,7 +433,7 @@ export function createCastComponent(
       throw new InvalidStreamingKeyError()
     }
     const roomId = streamAccess.room_id
-    const botIdentity = `presentation-bot:${roomId}:${randomUUID()}`
+    const botIdentity = `presentation-bot:${streamAccess.id}:${randomUUID()}`
 
     const credentials = await livekit.generateCredentials(
       botIdentity,

@@ -537,7 +537,7 @@ components:
           description: 'LiveKit room ID'
         identity:
           type: string
-          description: 'Unique internal identity for the watcher'
+          description: 'Authenticated wallet address, hidden from other watchers'
         placeName:
           type: string
           description: 'Name of the place being watched'

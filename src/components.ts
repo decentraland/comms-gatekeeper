@@ -41,6 +41,7 @@ import { createSceneBansComponent } from './logic/scene-bans'
 import { createRoomMetadataSyncComponent } from './logic/room-metadata-sync'
 import { createInMemoryCacheComponent } from '@dcl/memory-cache-component'
 import { createCronJobComponent } from './logic/cron-job'
+import { createCastRelay } from './logic/cast/relay'
 import { createCastComponent } from './logic/cast'
 import {
   createIngressEndedHandler,
@@ -244,7 +245,19 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
     { startOnInit: isProduction, waitForCompletion: true }
   )
 
+  const castRelay = createCastRelay({
+    config,
+    livekit,
+    places,
+    worlds,
+    sceneStreamAccessManager,
+    accessGate,
+    sceneBanManager,
+    logs
+  })
   const cast = createCastComponent({
+    worlds,
+    denyList,
     livekit,
     logs,
     sceneStreamAccessManager,
@@ -344,6 +357,7 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
     placesChecker,
     streamingTTLChecker,
     streamingKeyTTLChecker,
+    castRelay,
     publisher,
     sceneAdmins,
     notifications,

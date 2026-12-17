@@ -62,6 +62,12 @@ describe('webhook event handler utils', () => {
   })
 
   describe('when calling isRoomEventValid', () => {
+    it.each([
+      ['cast-view:place:access', 'wallet'],
+      ['scene-main:entity', 'cast-reader:access']
+    ])('should exclude Cast relay activity in %s from scene events', (name, identity) => {
+      expect(isRoomEventValid({ room: { name }, participant: { identity } } as unknown as WebhookEvent)).toBe(false)
+    })
     describe('and room and participant are present with valid data', () => {
       let webhookEvent: WebhookEvent
 
