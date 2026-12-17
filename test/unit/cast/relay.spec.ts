@@ -9,7 +9,7 @@ import { createAccessGateMockedComponent } from '../../mocks/access-gate-mock'
 import { createConfigMockedComponent } from '../../mocks/config-mock'
 import { createLivekitMockedComponent } from '../../mocks/livekit-mock'
 import { createLoggerMockedComponent } from '../../mocks/logger-mock'
-import { createPlacesMockedComponent, createMockedWorldPlace } from '../../mocks/places-mock'
+import { createMockedPlace, createPlacesMockedComponent, createMockedWorldPlace } from '../../mocks/places-mock'
 import { createSceneBanManagerMockedComponent } from '../../mocks/scene-ban-manager-mock'
 import { createSceneStreamAccessManagerMockedComponent } from '../../mocks/scene-stream-access-manager-mock'
 import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
@@ -23,6 +23,8 @@ describe('when reconciling a Cast audience', () => {
   let livekit: ReturnType<typeof createLivekitMockedComponent>
   let worlds: ReturnType<typeof createWorldsMockedComponent>
   let sceneBanManager: ReturnType<typeof createSceneBanManagerMockedComponent>
+  let places: ReturnType<typeof createPlacesMockedComponent>
+  let stdin: EventEmitter
   let child: EventEmitter
   let accessGate: ReturnType<typeof createAccessGateMockedComponent>
   let config: ReturnType<typeof createConfigMockedComponent>
@@ -31,12 +33,11 @@ describe('when reconciling a Cast audience', () => {
   let write: jest.Mock
   beforeEach(async () => {
     jest.useFakeTimers()
+    stdin = new EventEmitter()
     child = new EventEmitter()
     kill = jest.fn(() => child.emit('exit', 0))
     write = jest.fn()
-    ;(spawn as jest.Mock).mockReturnValue(
-      Object.assign(child, { kill, stdin: Object.assign(new EventEmitter(), { write }) })
-    )
+    ;(spawn as jest.Mock).mockReturnValue(Object.assign(child, { kill, stdin: Object.assign(stdin, { write }) }))
     accessGate = createAccessGateMockedComponent()
     config = createConfigMockedComponent({ getString: jest.fn().mockResolvedValue('/test/relay') })
     worlds = createWorldsMockedComponent()
@@ -60,6 +61,11 @@ describe('when reconciling a Cast audience', () => {
         created_at: Date.now()
       }))
     })
+    places = createPlacesMockedComponent({
+      getPlaceById: jest
+        .fn()
+        .mockImplementation(async (id: string) => createMockedWorldPlace({ id, world_name: 'name.eth' }))
+    })
     relay = createCastRelay({
       config,
       metrics: createMetricsMockedComponent(),
@@ -68,11 +74,7 @@ describe('when reconciling a Cast audience', () => {
       worlds,
       sceneBanManager,
       accessGate,
-      places: createPlacesMockedComponent({
-        getPlaceById: jest
-          .fn()
-          .mockImplementation(async (id: string) => createMockedWorldPlace({ id, world_name: 'name.eth' }))
-      }),
+      places,
       sceneStreamAccessManager: manager
     })
     await relay[START_COMPONENT]()
@@ -160,6 +162,51 @@ describe('when reconciling a Cast audience', () => {
     await jest.advanceTimersByTimeAsync(5000)
     expect(spawn).toHaveBeenCalledTimes(count)
   })
+  it('should wait 15 seconds before replacing a publisher without timestamps', async () => {
+    const participants = [
+      new ParticipantInfo({ identity: wallet }),
+      new ParticipantInfo({ identity: 'stream:cast-relay', sid: 'previous' })
+    ]
+    for (let tick = 0; tick < 4; tick++) {
+      livekit.listRoomParticipants.mockResolvedValueOnce(participants)
+    }
+    await jest.advanceTimersByTimeAsync(19999)
+    expect(spawn).not.toHaveBeenCalled()
+    await jest.advanceTimersByTimeAsync(1)
+    expect(spawn).toHaveBeenCalledTimes(1)
+  })
+
+  describe('when the broadcast is on a Genesis City parcel', () => {
+    beforeEach(() => {
+      places.getPlaceById.mockResolvedValue(createMockedPlace({ id: 'place' }))
+    })
+    it('should relay a scene without querying World permissions', async () => {
+      livekit.getRoomMetadataFromRoomName.mockReturnValue({
+        roomType: RoomType.SCENE,
+        sceneId: 'scene',
+        realmName: 'main'
+      })
+      await jest.advanceTimersByTimeAsync(5000)
+      expect(worlds.isWorldPublic).not.toHaveBeenCalled()
+      expect(spawn).toHaveBeenCalledTimes(1)
+    })
+    it('should retire an audience with an unrecognized source room', async () => {
+      livekit.getRoomMetadataFromRoomName.mockReturnValue({ roomType: RoomType.UNKNOWN })
+      await jest.advanceTimersByTimeAsync(5000)
+      expect(livekit.deleteRoom).toHaveBeenCalledWith(room)
+      expect(livekit.generateCredentials).not.toHaveBeenCalled()
+    })
+  })
+
+  it('should stop a relay with a broken renewal pipe and allow a replacement', async () => {
+    await jest.advanceTimersByTimeAsync(5000)
+    stdin.emit('error', new Error('broken pipe'))
+    expect(kill).toHaveBeenCalledTimes(1)
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(spawn).toHaveBeenCalledTimes(2)
+    expect(write).not.toHaveBeenCalledWith('renew\n')
+  })
+
   it('should resume after discovery fails without restarting the relay', async () => {
     await jest.advanceTimersByTimeAsync(5000)
     livekit.listBroadcastRooms.mockRejectedValueOnce(new Error('timeout'))
