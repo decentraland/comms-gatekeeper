@@ -1,4 +1,5 @@
 import { START_COMPONENT, STOP_COMPONENT } from '@well-known-components/interfaces'
+import { LRUCache } from 'lru-cache'
 import { spawn } from 'node:child_process'
 import { EthAddress, RoomType } from '@dcl/schemas'
 import { AppComponents } from '../../types'
@@ -9,11 +10,20 @@ const interval = 5000
 
 type Dependencies = Pick<
   AppComponents,
-  'config' | 'logs' | 'livekit' | 'places' | 'worlds' | 'sceneStreamAccessManager' | 'accessGate' | 'sceneBanManager'
+  | 'metrics'
+  | 'config'
+  | 'logs'
+  | 'livekit'
+  | 'places'
+  | 'worlds'
+  | 'sceneStreamAccessManager'
+  | 'accessGate'
+  | 'sceneBanManager'
 >
 
 /** Reconcile isolated rooms across restarts. The child stops after 15 seconds without renewed authorization. */
 export function createCastRelay({
+  metrics,
   config,
   logs,
   livekit,
@@ -26,12 +36,53 @@ export function createCastRelay({
   const logger = logs.getLogger('cast-relay')
   const workers = new Map<string, ReturnType<typeof spawn>>()
   let timer: NodeJS.Timeout | undefined
-  let busy = false
+  const pending = new Map<string, Promise<void>>()
+  const retries = new LRUCache<string, number>({ max: 1000, ttl: 30000 })
+  const firstSeen = new LRUCache<string, number>({ max: 1000 })
+  const checked = new LRUCache<string, boolean>({ max: 5000, ttl: 6500 })
+  const processes = new Set<Promise<void>>()
+  let listing: Promise<void> | undefined
+  let maxRelays = 8
+  let binaryRetryAt = 0
+
+  async function retire(room: string) {
+    close(room)
+    if (timer) await livekit.deleteRoom(room)
+  }
+
+  async function verifyViewer(room: string, identity: string, sid: string, banned: Set<string>) {
+    if (!timer) return false
+    const key = identity + ':' + sid
+    if (!banned.has(identity.toLowerCase())) {
+      if (sid && checked.has(key)) return true
+      try {
+        const { isBanned, isDenylisted } = await accessGate.getAccessState({ address: identity })
+        if (!isBanned && !isDenylisted) {
+          if (sid) checked.set(key, true)
+          return true
+        }
+      } catch {
+        logger.warn('Cast viewer verification failed', { room })
+      }
+    }
+    checked.delete(key)
+    if (timer) {
+      try {
+        await livekit.removeParticipant(room, identity, new Date())
+      } catch {
+        logger.warn('Cast viewer removal failed', { room })
+      }
+    }
+    return false
+  }
 
   function close(room: string) {
     const child = workers.get(room)
     workers.delete(room)
-    child?.kill()
+    if (!child) return
+    const forceStop = setTimeout(() => child.kill('SIGKILL'), 5000)
+    child.once('exit', () => clearTimeout(forceStop))
+    child.kill()
   }
 
   async function reconcile(room: string, binary: string) {
@@ -40,9 +91,20 @@ export function createCastRelay({
     const [, placeId, accessId] = match
     const started = Date.now()
     const worker = workers.get(room)
-    const participants = await livekit.listRoomParticipants(room)
+    const participants = await livekit.listRoomParticipants(room, true)
     // LiveKit enforces a single publisher identity if replicas race at startup.
-    if (!worker && participants.some((p) => p.identity === publisher)) return
+    const remote = participants.find((p) => p.identity === publisher)
+    if (!worker && remote) {
+      // Allow a different task to own this room. A new join with the same identity
+      // atomically replaces a stale publisher without racing a remove-by-name call.
+      const key = room + ':' + remote.sid
+      const last = Number(remote.attributes?.relayHeartbeat) || Number(remote.joinedAt) * 1000 || firstSeen.get(key)
+      if (!last) {
+        firstSeen.set(key, Date.now())
+        return
+      }
+      if (Date.now() - last < 15000) return
+    }
     const viewers = participants.filter((p) => EthAddress.validate(p.identity))
     if (!viewers.length) return close(room)
     const access = await sceneStreamAccessManager.getLatestAccessByPlaceId(placeId)
@@ -53,12 +115,12 @@ export function createCastRelay({
       access.place_id !== placeId ||
       !(Date.now() < getStreamAccessExpirationTime(access))
     )
-      return close(room)
+      return retire(room)
 
     const source = access.room_id
     const metadata = livekit.getRoomMetadataFromRoomName(source)
     const place = await places.getPlaceById(placeId)
-    if (place.id !== placeId) return close(room)
+    if (place.id !== placeId) return retire(room)
     if (place.world || place.world_name || metadata.roomType === RoomType.WORLD) {
       if (
         !place.world_name ||
@@ -66,30 +128,26 @@ export function createCastRelay({
         metadata.worldName?.toLowerCase() !== place.world_name.toLowerCase() ||
         !(await worlds.isWorldPublic(place.world_name))
       ) {
-        close(room)
-        await livekit.deleteRoom(room)
-        return
+        return retire(room)
       }
-    } else if (metadata.roomType !== RoomType.SCENE) return close(room)
+    } else if (metadata.roomType !== RoomType.SCENE) return retire(room)
 
     const banned = new Set(await sceneBanManager.listBannedAddresses(placeId))
-    // Recheck existing connections, including clients reconnecting with an unexpired JWT.
-    const approved = await Promise.all(
-      viewers.map(async ({ identity }) => {
-        const { isBanned, isDenylisted } = await accessGate.getAccessState({ address: identity })
-        if (!isBanned && !isDenylisted && !banned.has(identity.toLowerCase())) return true
-        await livekit.removeParticipant(room, identity, new Date())
-        return false
-      })
-    )
-    // Never renew with a policy decision older than a complete reconciliation period.
-    if (!approved.some(Boolean) || !timer || Date.now() - started >= interval) return close(room)
+    // Bound outstanding moderation reads per room. A failed viewer cannot abort another room.
+    let approved = false
+    for (let i = 0; i < viewers.length && timer; i += 8) {
+      const batch = await Promise.all(viewers.slice(i, i + 8).map((p) => verifyViewer(room, p.identity, p.sid, banned)))
+      approved ||= batch.some(Boolean)
+    }
+    if (!approved) return close(room)
+    if (!timer || Date.now() - started >= interval || workers.get(room) !== worker) return
     if (worker) {
       worker.stdin?.write('renew\n')
       return
     }
+    if (processes.size >= maxRelays || retries.has(room) || Date.now() < binaryRetryAt) return
     // An unexpired link alone should never create an empty scene or a media process.
-    const sources = await livekit.listRoomParticipants(source)
+    const sources = await livekit.listRoomParticipants(source, true)
     const hasCastSource = sources.some(
       (p) => p.identity.startsWith(`stream:${accessId}:`) || p.identity.startsWith(`presentation-bot:${accessId}:`)
     )
@@ -118,7 +176,7 @@ export function createCastRelay({
           canPublish: true,
           canSubscribe: false,
           canPublishData: false,
-          canUpdateOwnMetadata: false,
+          canUpdateOwnMetadata: true,
           cast: [publisher]
         },
         false,
@@ -126,18 +184,37 @@ export function createCastRelay({
       )
     ])
     if (!timer || Date.now() - started >= interval || !(Date.now() < getStreamAccessExpirationTime(access))) return
+    if (processes.size >= maxRelays || Date.now() < binaryRetryAt) return
     // Pass only per-room tokens via stdin. Never inherit service secrets or put JWTs in argv.
     const child = spawn(binary, [], { env: {}, stdio: ['pipe', 'ignore', 'ignore'] })
     workers.set(room, child)
-    function cleanup() {
-      if (workers.get(room) === child) close(room)
-    }
-    child.once('exit', cleanup)
-    child.once('error', () => {
-      logger.warn('Unable to start Cast relay', { room })
-      cleanup()
+    metrics.increment('dcl_cast_relay_spawns_total')
+    let finish!: () => void
+    const ended = new Promise<void>((resolve) => {
+      finish = resolve
     })
-    child.stdin.on('error', cleanup)
+    processes.add(ended)
+    metrics.observe('dcl_cast_relays_active', {}, processes.size)
+    function cleanup(code: number | null, signal: string | null, reason: string) {
+      if (!processes.delete(ended)) return
+      if (workers.get(room) === child) {
+        workers.delete(room)
+        if (code !== 0) retries.set(room, Date.now())
+      }
+      finish()
+      metrics.increment('dcl_cast_relay_exits_total')
+      metrics.observe('dcl_cast_relays_active', {}, processes.size)
+      logger.info('Cast relay exited', { room, reason, code: String(code), signal: String(signal) })
+    }
+    child.once('exit', (code, signal) => cleanup(code, signal, 'process_exit'))
+    child.once('error', () => {
+      binaryRetryAt = Date.now() + 30000
+      logger.error('Cast relay spawn failed', { room })
+      cleanup(null, null, 'spawn_error')
+    })
+    child.stdin.on('error', () => {
+      if (workers.get(room) === child) close(room)
+    })
     child.stdin.write(
       JSON.stringify({
         URL: reader.url,
@@ -149,39 +226,46 @@ export function createCastRelay({
     )
   }
 
-  async function tick(binary: string) {
-    if (busy) return
-    busy = true
+  async function discover(binary: string) {
     try {
       const rooms = new Set(await livekit.listBroadcastRooms())
+      if (!timer) return
       for (const room of workers.keys()) if (!rooms.has(room)) close(room)
-      await Promise.all(
-        [...rooms].map(async (room) => {
-          try {
-            await reconcile(room, binary)
-          } catch {
-            close(room)
-            logger.warn('Could not verify broadcast, stopping relay', { room })
-          }
-        })
-      )
+      for (const room of rooms) {
+        if (pending.has(room)) continue
+        const work = reconcile(room, binary)
+          .catch(() => logger.warn('Cast relay check failed, withholding renewal', { room }))
+          .finally(() => pending.delete(room))
+        pending.set(room, work)
+      }
     } catch {
-      for (const room of workers.keys()) close(room)
-      logger.warn('Could not list broadcast rooms')
-    } finally {
-      busy = false
+      logger.warn('Cast room discovery failed, withholding renewals')
     }
   }
 
   return {
     async [START_COMPONENT]() {
       const binary = await config.getString('CAST_RELAY_BIN')
-      if (binary) timer = setInterval(() => void tick(binary), interval)
+      if (!binary) {
+        logger.error('CAST_RELAY_BIN is missing, Cast playback is unavailable')
+        return
+      }
+      const limit = await config.getNumber('CAST_MAX_RELAYS')
+      if (limit !== undefined && Number.isSafeInteger(limit) && limit > 0) maxRelays = limit
+      timer = setInterval(() => {
+        if (!listing)
+          listing = discover(binary).finally(() => {
+            listing = undefined
+          })
+      }, interval)
     },
     async [STOP_COMPONENT]() {
       clearInterval(timer)
       timer = undefined
       for (const room of workers.keys()) close(room)
+      await listing
+      await Promise.allSettled(pending.values())
+      await Promise.all(processes)
     }
   }
 }

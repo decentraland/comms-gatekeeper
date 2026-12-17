@@ -1,6 +1,6 @@
 ARG RUN
 
-FROM golang:1.26-alpine AS relay
+FROM golang:1.26-alpine@sha256:d34389256c71ba781b9caf896befc399bc5327885fe91de8d3edf449a6c04b2c AS relay
 WORKDIR /relay
 COPY cast-relay/go.mod cast-relay/go.sum ./
 RUN go mod download
@@ -16,6 +16,8 @@ RUN apk update && apk add wget
 
 # build the app
 COPY . /app
+# Keep the Go sources outside the tree copied into the runtime image.
+RUN mv /app/cast-relay /relay-src
 RUN yarn install --frozen-lockfile
 RUN yarn build
 

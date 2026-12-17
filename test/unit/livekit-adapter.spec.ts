@@ -1745,3 +1745,24 @@ describe('when listing deployment rooms for world moderation', () => {
     ])
   })
 })
+
+describe('when inspecting Cast broadcasts', () => {
+  it('should return only isolated audience rooms', async () => {
+    listRoomsSpy.mockResolvedValue([new Room({ name: 'cast-view:a:b' }), new Room({ name: 'scene:main:b' })])
+    await expect(livekitComponent.listBroadcastRooms()).resolves.toEqual(['cast-view:a:b'])
+  })
+  it('should exclude audience rooms from scene metadata', () => {
+    expect(livekitComponent.getRoomMetadataFromRoomName('cast-view:a:b')).toEqual({ roomType: RoomType.UNKNOWN })
+  })
+  it('should match the ingress ID and source room together', async () => {
+    listIngressSpy.mockResolvedValue([
+      { ingressId: 'other', roomName: 'source', participantIdentity: 'wrong' },
+      { ingressId: 'id', roomName: 'other', participantIdentity: 'wrong' },
+      { ingressId: 'id', roomName: 'source', participantIdentity: 'obs' }
+    ])
+    await expect(livekitComponent.getBroadcastIngress('id', 'source')).resolves.toBe('obs')
+    await expect(livekitComponent.getBroadcastIngress('id', 'unrelated')).resolves.toBeUndefined()
+    await expect(livekitComponent.getBroadcastIngress('', 'source')).resolves.toBeUndefined()
+    expect(listIngressSpy).toHaveBeenCalledTimes(2)
+  })
+})

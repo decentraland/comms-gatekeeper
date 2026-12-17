@@ -246,6 +246,7 @@ export async function initComponents(isProduction: boolean = true): Promise<AppC
   )
 
   const castRelay = createCastRelay({
+    metrics,
     config,
     livekit,
     places,

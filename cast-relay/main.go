@@ -3,14 +3,19 @@ package main
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
+	"os/signal"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/livekit/protocol/livekit"
 	lk "github.com/livekit/server-sdk-go/v2"
+	"github.com/pion/rtcp"
 	"github.com/pion/webrtc/v4"
 )
 
@@ -36,58 +41,80 @@ func (c config) allowed(identity string, kind lk.ParticipantKind) bool {
 	return false
 }
 
-// Closing stdin or losing policy renewals stops forwarding even if the parent stalls.
-func supervise(in *bufio.Scanner) {
-	timeout := time.AfterFunc(15*time.Second, func() { os.Exit(1) })
-	for in.Scan() {
-		if in.Text() != "renew" {
-			break
+// Only the top-level process exits. Returning from run disconnects both rooms first.
+func main() {
+	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer cancel()
+	done, finish := context.WithCancelCause(context.Background())
+	stop := func(code int) { finish(exitCode(code)) }
+	go func() { <-ctx.Done(); stop(0) }()
+	finished := make(chan int, 1)
+	go func() { finished <- run(done, stop) }()
+	select {
+	case code := <-finished:
+		os.Exit(code)
+	case <-done.Done():
+		select {
+		case result := <-finished:
+			os.Exit(result)
+		case <-time.After(3 * time.Second):
+			os.Exit(9)
 		}
-		timeout.Reset(15 * time.Second)
 	}
-	os.Exit(0)
 }
 
-func main() {
+type exitCode int
+
+func (exitCode) Error() string { return "relay stopped" }
+
+func run(done context.Context, stop func(int)) int {
 	in := bufio.NewScanner(os.Stdin)
 	var c config
 	if !in.Scan() || json.Unmarshal(in.Bytes(), &c) != nil {
-		os.Exit(1)
+		return 2
 	}
-	go supervise(in)
-	done := make(chan struct{}, 1)
-	stop := func() {
-		select {
-		case done <- struct{}{}:
-		default:
+	timeout := time.AfterFunc(15*time.Second, func() { stop(3) })
+	defer timeout.Stop()
+	go func() {
+		for in.Scan() {
+			if in.Text() != "renew" {
+				break
+			}
+			timeout.Reset(15 * time.Second)
 		}
-	}
+		stop(0)
+	}()
 	outputCB := lk.NewRoomCallback()
-	outputCB.OnDisconnected = stop
+	outputCB.OnDisconnected = func() { stop(4) }
 	output, err := lk.ConnectToRoomWithToken(c.URL, c.Publisher, outputCB, lk.WithAutoSubscribe(false))
 	if err != nil {
-		os.Exit(1)
+		stop(5)
+		return 5
 	}
 	defer output.Disconnect()
+	if done.Err() != nil {
+		return int(context.Cause(done).(exitCode))
+	}
 
 	cb := lk.NewRoomCallback()
-	cb.OnDisconnected = stop
+	cb.OnDisconnected = func() { stop(4) }
 	subscribe := func(pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant) {
 		if c.allowed(p.Identity(), p.Kind()) {
 			if err := pub.SetSubscribed(true); err != nil {
-				stop()
+				stop(6)
 			}
 		}
 	}
 	cb.OnTrackPublished = subscribe
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant) {
 		if c.allowed(p.Identity(), p.Kind()) {
-			go forward(output, t, pub, p, stop)
+			go forward(output, t, pub, p, func() { stop(7) })
 		}
 	}
 	source, err := lk.ConnectToRoomWithToken(c.URL, c.Reader, cb, lk.WithAutoSubscribe(false))
 	if err != nil {
-		return
+		stop(5)
+		return 5
 	}
 	defer source.Disconnect()
 	for _, p := range source.GetRemoteParticipants() {
@@ -95,40 +122,43 @@ func main() {
 			subscribe(pub.(*lk.RemoteTrackPublication), p)
 		}
 	}
-	<-done
+	heartbeat := time.NewTicker(5 * time.Second)
+	defer heartbeat.Stop()
+	for {
+		output.LocalParticipant.SetAttributes(map[string]string{"relayHeartbeat": strconv.FormatInt(time.Now().UnixMilli(), 10)})
+		select {
+		case <-done.Done():
+			return int(context.Cause(done).(exitCode))
+		case <-heartbeat.C:
+		}
+	}
 }
 
 func forward(output *lk.Room, t *webrtc.TrackRemote, pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant, stop func()) {
-	id := uuid.NewString()
-	track, err := webrtc.NewTrackLocalStaticRTP(t.Codec().RTPCodecCapability, id, id)
+	track, err := lk.NewLocalTrack(t.Codec().RTPCodecCapability, lk.WithRTCPHandler(func(packet rtcp.Packet) {
+		switch packet.(type) {
+		case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
+			p.WritePLI(t.SSRC())
+		}
+	}))
 	if err != nil {
 		stop()
 		return
 	}
+	defer track.Close()
 	info := pub.TrackInfo()
 	opts := &lk.TrackPublicationOptions{Source: pub.Source(), VideoWidth: int(info.GetWidth()), VideoHeight: int(info.GetHeight())}
+	if t.Kind() == webrtc.RTPCodecTypeVideo && strings.HasPrefix(p.Identity(), "presentation-bot:") {
+		opts.Source = livekit.TrackSource_SCREEN_SHARE
+	}
 	local, err := output.LocalParticipant.PublishTrack(track, opts)
 	if err != nil {
 		stop()
 		return
 	}
 	defer output.LocalParticipant.UnpublishTrack(local.SID())
-	if pub.Source() == livekit.TrackSource_CAMERA || pub.Source() == livekit.TrackSource_SCREEN_SHARE {
-		// A viewer joining mid-stream needs a keyframe from the original publisher.
-		finished := make(chan struct{})
-		defer close(finished)
-		go func() {
-			ticker := time.NewTicker(3 * time.Second)
-			defer ticker.Stop()
-			for {
-				p.WritePLI(t.SSRC())
-				select {
-				case <-finished:
-					return
-				case <-ticker.C:
-				}
-			}
-		}()
+	if t.Kind() == webrtc.RTPCodecTypeVideo {
+		p.WritePLI(t.SSRC())
 	}
 	for {
 		packet, _, err := t.ReadRTP()
@@ -139,7 +169,7 @@ func forward(output *lk.Room, t *webrtc.TrackRemote, pub *lk.RemoteTrackPublicat
 		packet.Extension = false
 		packet.Extensions = nil
 		packet.CSRC = nil
-		if track.WriteRTP(packet) != nil {
+		if track.WriteRTP(packet, nil) != nil {
 			stop()
 			return
 		}

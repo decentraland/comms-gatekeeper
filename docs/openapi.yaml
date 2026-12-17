@@ -1984,7 +1984,9 @@ paths:
       operationId: getWatcherToken
       summary: Get watcher token
       description: |
-        Generates LiveKit credentials for a watcher to view streams in a location.
+        Generates subscribe-only credentials for an isolated broadcast room. Private Worlds
+        do not support Cast watching. A second tab or device using the same wallet for
+        the same broadcast replaces the first session. Watchers cannot send data packets.
         This endpoint allows users to join as viewers in a specific location (parcel or world)
         and watch active streams. For world locations, pass `parcel` to select the scene.
         Omitting it remains supported for single-scene worlds; multi-scene worlds return `400`

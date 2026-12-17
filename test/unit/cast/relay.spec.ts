@@ -1,4 +1,6 @@
 import { START_COMPONENT, STOP_COMPONENT } from '@well-known-components/interfaces'
+import { EventEmitter } from 'node:events'
+import { createMetricsMockedComponent } from '../../mocks/metrics-mock'
 import { spawn } from 'node:child_process'
 import { RoomType } from '@dcl/schemas'
 import { ParticipantInfo } from 'livekit-server-sdk'
@@ -21,13 +23,22 @@ describe('when reconciling a Cast audience', () => {
   let livekit: ReturnType<typeof createLivekitMockedComponent>
   let worlds: ReturnType<typeof createWorldsMockedComponent>
   let sceneBanManager: ReturnType<typeof createSceneBanManagerMockedComponent>
+  let child: EventEmitter
+  let accessGate: ReturnType<typeof createAccessGateMockedComponent>
+  let config: ReturnType<typeof createConfigMockedComponent>
+  let manager: ReturnType<typeof createSceneStreamAccessManagerMockedComponent>
   let kill: jest.Mock
   let write: jest.Mock
   beforeEach(async () => {
     jest.useFakeTimers()
-    kill = jest.fn()
+    child = new EventEmitter()
+    kill = jest.fn(() => child.emit('exit', 0))
     write = jest.fn()
-    ;(spawn as jest.Mock).mockReturnValue({ kill, once: jest.fn(), stdin: { write, on: jest.fn() } })
+    ;(spawn as jest.Mock).mockReturnValue(
+      Object.assign(child, { kill, stdin: Object.assign(new EventEmitter(), { write }) })
+    )
+    accessGate = createAccessGateMockedComponent()
+    config = createConfigMockedComponent({ getString: jest.fn().mockResolvedValue('/test/relay') })
     worlds = createWorldsMockedComponent()
     sceneBanManager = createSceneBanManagerMockedComponent({ listBannedAddresses: jest.fn().mockResolvedValue([]) })
     livekit = createLivekitMockedComponent({
@@ -35,30 +46,34 @@ describe('when reconciling a Cast audience', () => {
       listRoomParticipants: jest
         .fn()
         .mockImplementation(async (name: string) => [
-          new ParticipantInfo({ identity: name === room ? wallet : 'stream:access:publisher' })
+          new ParticipantInfo({ identity: name.startsWith('cast-view:') ? wallet : 'stream:access:publisher' })
         ]),
       getRoomMetadataFromRoomName: jest.fn().mockReturnValue({ roomType: RoomType.WORLD, worldName: 'name.eth' }),
       generateCredentials: jest.fn().mockResolvedValue({ url: 'wss://local', token: 'token' })
     })
+    manager = createSceneStreamAccessManagerMockedComponent({
+      getLatestAccessByPlaceId: jest.fn().mockImplementation(async (place_id: string) => ({
+        active: true,
+        id: 'access',
+        room_id: 'source',
+        place_id,
+        created_at: Date.now()
+      }))
+    })
     relay = createCastRelay({
-      config: createConfigMockedComponent({ getString: jest.fn().mockResolvedValue('/test/relay') }),
+      config,
+      metrics: createMetricsMockedComponent(),
       logs: createLoggerMockedComponent(),
       livekit,
       worlds,
       sceneBanManager,
-      accessGate: createAccessGateMockedComponent(),
+      accessGate,
       places: createPlacesMockedComponent({
-        getPlaceById: jest.fn().mockResolvedValue(createMockedWorldPlace({ id: 'place', world_name: 'name.eth' }))
+        getPlaceById: jest
+          .fn()
+          .mockImplementation(async (id: string) => createMockedWorldPlace({ id, world_name: 'name.eth' }))
       }),
-      sceneStreamAccessManager: createSceneStreamAccessManagerMockedComponent({
-        getLatestAccessByPlaceId: jest.fn().mockResolvedValue({
-          active: true,
-          id: 'access',
-          room_id: 'source',
-          place_id: 'place',
-          created_at: Date.now()
-        })
-      })
+      sceneStreamAccessManager: manager
     })
     await relay[START_COMPONENT]()
   })
@@ -106,5 +121,91 @@ describe('when reconciling a Cast audience', () => {
     worlds.isWorldPublic.mockRejectedValueOnce(new Error('unavailable'))
     await jest.advanceTimersByTimeAsync(5000)
     expect(livekit.generateCredentials).not.toHaveBeenCalled()
+  })
+
+  it('should enforce the task limit across concurrent room checks', async () => {
+    await relay[STOP_COMPONENT]()
+    config.getNumber.mockResolvedValueOnce(1)
+    await relay[START_COMPONENT]()
+    livekit.listBroadcastRooms.mockResolvedValue([room, 'cast-view:other:access'])
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(livekit.generateCredentials).toHaveBeenCalledTimes(4)
+  })
+  it('should disable discovery without a configured executable', async () => {
+    await relay[STOP_COMPONENT]()
+    config.getString.mockResolvedValueOnce(undefined)
+    await relay[START_COMPONENT]()
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(livekit.listBroadcastRooms).not.toHaveBeenCalled()
+  })
+  it.each(['error', 'exit'])('should back off after a child %s', async (event) => {
+    await jest.advanceTimersByTimeAsync(5000)
+    child.emit(event, 5)
+    await jest.advanceTimersByTimeAsync(10000)
+    expect(spawn).toHaveBeenCalledTimes(1)
+    expect(write).toHaveBeenCalledTimes(1)
+  })
+  it.each([
+    [5000, 0],
+    [16000, 1]
+  ])('should handle a publisher heartbeat aged %i ms', async (age, count) => {
+    livekit.listRoomParticipants.mockResolvedValueOnce([
+      new ParticipantInfo({ identity: wallet }),
+      new ParticipantInfo({
+        identity: 'stream:cast-relay',
+        attributes: { relayHeartbeat: String(Date.now() + 5000 - age) }
+      })
+    ])
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(spawn).toHaveBeenCalledTimes(count)
+  })
+  it('should resume after discovery fails without restarting the relay', async () => {
+    await jest.advanceTimersByTimeAsync(5000)
+    livekit.listBroadcastRooms.mockRejectedValueOnce(new Error('timeout'))
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(write).toHaveBeenCalledTimes(1)
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(write).toHaveBeenLastCalledWith('renew\n')
+    expect(kill).not.toHaveBeenCalled()
+  })
+  it('should keep approved viewers connected when another check and removal fail', async () => {
+    livekit.listRoomParticipants.mockResolvedValueOnce([
+      new ParticipantInfo({ identity: wallet }),
+      new ParticipantInfo({ identity: '0x' + '2'.repeat(40) })
+    ])
+    accessGate.getAccessState.mockRejectedValueOnce(new Error('timeout'))
+    livekit.removeParticipant.mockRejectedValueOnce(new Error('not_found'))
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(livekit.removeParticipant).toHaveBeenCalledWith(room, wallet, expect.any(Date))
+    expect(spawn).toHaveBeenCalledTimes(1)
+  })
+  it('should close the audience room when access is removed', async () => {
+    await jest.advanceTimersByTimeAsync(5000)
+    manager.getLatestAccessByPlaceId.mockResolvedValueOnce(null)
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(kill).toHaveBeenCalled()
+    expect(livekit.deleteRoom).toHaveBeenCalledWith(room)
+  })
+  it('should skip a slow renewal without killing the relay', async () => {
+    await jest.advanceTimersByTimeAsync(5000)
+    worlds.isWorldPublic.mockImplementationOnce(() => new Promise((resolve) => setTimeout(() => resolve(true), 5100)))
+    await jest.advanceTimersByTimeAsync(10100)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(kill).not.toHaveBeenCalled()
+  })
+  it('should drain ongoing checks without deleting rooms during shutdown', async () => {
+    let resolveCheck: (allowed: boolean) => void
+    worlds.isWorldPublic.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveCheck = resolve
+        })
+    )
+    await jest.advanceTimersByTimeAsync(5000)
+    const stopping = relay[STOP_COMPONENT]()
+    resolveCheck(false)
+    await stopping
+    expect(livekit.deleteRoom).not.toHaveBeenCalled()
   })
 })

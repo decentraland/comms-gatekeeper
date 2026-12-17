@@ -107,7 +107,7 @@ export type ILivekitComponent = IBaseComponent & {
    * participant is absent; a failed lookup rejects instead of reporting absence.
    */
   holdsParticipant: (roomId: string, participantId: string) => Promise<boolean>
-  listRoomParticipants: (roomName: string) => Promise<ParticipantInfo[]>
+  listRoomParticipants: (roomName: string, strict?: boolean) => Promise<ParticipantInfo[]>
   updateParticipantMetadata: (roomId: string, participantId: string, metadata: Record<string, unknown>) => Promise<void>
   updateParticipantPermissions: (
     roomId: string,

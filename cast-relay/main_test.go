@@ -104,7 +104,7 @@ func TestLocalBroadcast(t *testing.T) {
 		}
 	}
 	join(mint(audience, "monitor", false, true, true), monitorCB)
-	publish := func(id string, marker byte) {
+	publish := func(id string, marker byte) *lk.Room {
 		r := join(mint(source, id, true, false, false), lk.NewRoomCallback())
 		track, err := webrtc.NewTrackLocalStaticSample(webrtc.RTPCodecCapability{MimeType: webrtc.MimeTypeOpus, ClockRate: 48000, Channels: 2}, uuid.NewString(), "audio")
 		if err != nil {
@@ -127,9 +127,10 @@ func TestLocalBroadcast(t *testing.T) {
 				}
 			}
 		}()
+		return r
 	}
 	publish("player", 0xf0)
-	publish("stream:current:"+uuid.NewString(), 0xf8)
+	streamer := publish("stream:current:"+uuid.NewString(), 0xf8)
 	cmd := exec.Command(binary)
 	pipe, err := cmd.StdinPipe()
 	if err != nil {
@@ -178,5 +179,32 @@ func TestLocalBroadcast(t *testing.T) {
 	}
 	if peers := watcher.GetRemoteParticipants(); len(peers) != 1 || peers[0].Identity() != "relay" {
 		t.Fatal("unexpected audience participants")
+	}
+
+	streamer.Disconnect()
+	waitUntil := time.Now().Add(3 * time.Second)
+	for time.Now().Before(waitUntil) {
+		peers := watcher.GetRemoteParticipants()
+		if len(peers) == 1 && len(peers[0].TrackPublications()) == 1 && peers[0].TrackPublications()[0].Source() == livekit.TrackSource_SCREEN_SHARE {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	peers := watcher.GetRemoteParticipants()
+	if len(peers) != 1 || len(peers[0].TrackPublications()) != 1 || peers[0].TrackPublications()[0].Source() != livekit.TrackSource_SCREEN_SHARE {
+		t.Fatal("departed streamer track still present or slides missing")
+	}
+	pipe.Close()
+	if err := cmd.Wait(); err != nil {
+		t.Fatal(err)
+	}
+	result, err = client.ListParticipants(context.Background(), &livekit.ListParticipantsRequest{Room: audience})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range result.Participants {
+		if p.Identity == "relay" {
+			t.Fatal("publisher remained after EOF")
+		}
 	}
 }

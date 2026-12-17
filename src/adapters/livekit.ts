@@ -583,10 +583,11 @@ export async function createLivekitComponent(
     }
   }
 
-  async function listRoomParticipants(roomName: string): Promise<ParticipantInfo[]> {
+  async function listRoomParticipants(roomName: string, strict = false): Promise<ParticipantInfo[]> {
     try {
-      return await roomClient.listParticipants(roomName)
+      return await (strict ? moderationRoomClient : roomClient).listParticipants(roomName)
     } catch (error) {
+      if (strict) throw error
       logger.warn(
         `Error listing participants for room ${roomName}: ${isErrorWithMessage(error) ? error.message : 'Unknown error'}`
       )
