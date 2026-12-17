@@ -402,7 +402,13 @@ export function createCastComponent(
       false,
       { role: 'watcher', displayName: identity, roomId }
     )
-    return { ...credentials, roomId, identity: wallet, placeName: place.title || place.world_name || location }
+    return {
+      ...credentials,
+      isolated: true,
+      roomId,
+      identity: wallet,
+      placeName: place.title || place.world_name || location
+    }
   }
 
   /**

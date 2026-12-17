@@ -18,8 +18,9 @@ test('Cast: Watcher Token Handler', function ({ components, spyComponents }) {
     mockCredentials = {
       url: 'wss://livekit.example.com',
       token: 'mock-watcher-jwt-token',
-      roomId: 'scene:fenrir:bafytest123',
-      identity: 'watch:scene:fenrir:bafytest123:123456',
+      roomId: 'cast-view:place:access',
+      isolated: true,
+      identity: admin.authChain[0].payload.toLowerCase(),
       placeName: 'Test Place'
     }
 
@@ -290,7 +291,7 @@ test('Cast: Watcher Token Handler', function ({ components, spyComponents }) {
   })
 
   describe('when credentials are generated', () => {
-    it('should return proper scene room credentials with place name', async () => {
+    it('should return isolated audience credentials with place name', async () => {
       const response = await makeRequest(components.localFetch, '/cast/watcher-token', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -306,10 +307,9 @@ test('Cast: Watcher Token Handler', function ({ components, spyComponents }) {
       expect(body.roomId).toBeDefined()
       expect(body.identity).toBeDefined()
       expect(body.placeName).toBeDefined()
-      // Verify the roomId is in scene format
-      expect(body.roomId).toMatch(/^scene:/)
-      // Verify identity is in internal format (watch:roomId:timestamp)
-      expect(body.identity).toMatch(/^watch:/)
+      expect(body.isolated).toBe(true)
+      expect(body.roomId).toBe('cast-view:place:access')
+      expect(body.identity).toBe(admin.authChain[0].payload.toLowerCase())
     })
   })
 })

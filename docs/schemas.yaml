@@ -525,7 +525,11 @@ components:
         - token
         - roomId
         - identity
+        - isolated
       properties:
+        isolated:
+          type: boolean
+          description: 'The audience receives only broadcast media. Chat and participant counts are unavailable.'
         url:
           type: string
           description: 'LiveKit connection URL'

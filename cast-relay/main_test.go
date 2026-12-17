@@ -150,7 +150,8 @@ func TestLocalBroadcast(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = bot.LocalParticipant.PublishTrack(screen, &lk.TrackPublicationOptions{Source: livekit.TrackSource_SCREEN_SHARE, VideoWidth: 16, VideoHeight: 16}); err != nil {
+	slides, err := bot.LocalParticipant.PublishTrack(screen, &lk.TrackPublicationOptions{Source: livekit.TrackSource_SCREEN_SHARE, VideoWidth: 16, VideoHeight: 16})
+	if err != nil {
 		t.Fatal(err)
 	}
 	deadline := time.After(10 * time.Second)
@@ -181,6 +182,29 @@ func TestLocalBroadcast(t *testing.T) {
 		t.Fatal("unexpected audience participants")
 	}
 
+	for _, muted := range []bool{true, false} {
+		slides.SetMuted(muted)
+		deadline := time.Now().Add(3 * time.Second)
+		for {
+			matched := false
+			for _, peer := range watcher.GetRemoteParticipants() {
+				for _, track := range peer.TrackPublications() {
+					if track.Source() == livekit.TrackSource_SCREEN_SHARE {
+						matched = track.IsMuted() == muted
+					} else if track.IsMuted() {
+						t.Fatal("muting slides affected the streamer's audio")
+					}
+				}
+			}
+			if matched {
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("audience did not see muted=%t", muted)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
 	streamer.Disconnect()
 	waitUntil := time.Now().Add(3 * time.Second)
 	for time.Now().Before(waitUntil) {

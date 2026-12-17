@@ -9,6 +9,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -97,6 +98,31 @@ func run(done context.Context, stop func(int)) int {
 	}
 
 	cb := lk.NewRoomCallback()
+	var muteMu sync.Mutex
+	outputs := make(map[lk.TrackPublication]*lk.LocalTrackPublication)
+	mirrorMute := func(pub lk.TrackPublication, _ lk.Participant) {
+		muteMu.Lock()
+		defer muteMu.Unlock()
+		if local := outputs[pub]; local != nil {
+			local.SetMuted(pub.IsMuted())
+		}
+	}
+	cb.OnTrackMuted = mirrorMute
+	cb.OnTrackUnmuted = mirrorMute
+	// Serialize registration with mute events so changes during PublishTrack aren't lost.
+	register := func(pub lk.TrackPublication, local *lk.LocalTrackPublication) func() {
+		muteMu.Lock()
+		outputs[pub] = local
+		local.SetMuted(pub.IsMuted())
+		muteMu.Unlock()
+		return func() {
+			muteMu.Lock()
+			if outputs[pub] == local {
+				delete(outputs, pub)
+			}
+			muteMu.Unlock()
+		}
+	}
 	cb.OnDisconnected = func() { stop(4) }
 	subscribe := func(pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant) {
 		if c.allowed(p.Identity(), p.Kind()) {
@@ -108,7 +134,7 @@ func run(done context.Context, stop func(int)) int {
 	cb.OnTrackPublished = subscribe
 	cb.OnTrackSubscribed = func(t *webrtc.TrackRemote, pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant) {
 		if c.allowed(p.Identity(), p.Kind()) {
-			go forward(output, t, pub, p, func() { stop(7) })
+			go forward(output, t, pub, p, register, func() { stop(7) })
 		}
 	}
 	source, err := lk.ConnectToRoomWithToken(c.URL, c.Reader, cb, lk.WithAutoSubscribe(false))
@@ -134,7 +160,7 @@ func run(done context.Context, stop func(int)) int {
 	}
 }
 
-func forward(output *lk.Room, t *webrtc.TrackRemote, pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant, stop func()) {
+func forward(output *lk.Room, t *webrtc.TrackRemote, pub *lk.RemoteTrackPublication, p *lk.RemoteParticipant, register func(lk.TrackPublication, *lk.LocalTrackPublication) func(), stop func()) {
 	track, err := lk.NewLocalTrack(t.Codec().RTPCodecCapability, lk.WithRTCPHandler(func(packet rtcp.Packet) {
 		switch packet.(type) {
 		case *rtcp.PictureLossIndication, *rtcp.FullIntraRequest:
@@ -157,6 +183,8 @@ func forward(output *lk.Room, t *webrtc.TrackRemote, pub *lk.RemoteTrackPublicat
 		return
 	}
 	defer output.LocalParticipant.UnpublishTrack(local.SID())
+	unregister := register(pub, local)
+	defer unregister()
 	if t.Kind() == webrtc.RTPCodecTypeVideo {
 		p.WritePLI(t.SSRC())
 	}

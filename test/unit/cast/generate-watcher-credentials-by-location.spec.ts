@@ -283,6 +283,7 @@ describe('when generating watcher credentials by location', () => {
 
       expect(result.url).toBe('wss://test-livekit-url')
       expect(result.token).toBe('test-token')
+      expect(result.isolated).toBe(true)
       expect(result.roomId).toBe('cast-view:place-123:access-123')
       expect(result.identity).toBe(WATCHER_ADDRESS)
     })

@@ -125,6 +125,7 @@ export interface ValidateStreamerTokenResult {
 }
 
 export interface GenerateWatcherCredentialsResult {
+  isolated: boolean
   url: string
   token: string
   roomId: string
