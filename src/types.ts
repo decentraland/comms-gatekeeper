@@ -88,6 +88,7 @@ export type BaseComponents = {
   communityVoiceChatExpirationJob?: ICronJobComponent
   disabledPlacesBansRemovalJob?: ICronJobComponent
   contentClient: IContentClientComponent
+  castRelay: IBaseComponent
   cast: ICastComponent
   schemaValidator: ISchemaValidatorComponent<GlobalContext>
   sceneParticipants: ISceneParticipantsComponent
@@ -137,6 +138,8 @@ export type Permissions = {
   mute: string[]
   canPublish?: boolean
   canSubscribe?: boolean
+  canPublishData?: boolean
+  hidden?: boolean
   canUpdateOwnMetadata?: boolean
 }
 

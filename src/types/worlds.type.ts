@@ -23,6 +23,8 @@ export type WorldSceneEntityMetadata = {
 export type ResolvedWorldScene = { sceneId: string; parcel: string }
 
 export type IWorldComponent = IBaseComponent & {
+  /** Fresh access policy, independent of the requesting wallet and owner. */
+  isWorldPublic(worldName: string): Promise<boolean>
   /** Verifies a world scene and returns both identifiers needed for its room and place. */
   resolveWorldScene(
     worldName: string,

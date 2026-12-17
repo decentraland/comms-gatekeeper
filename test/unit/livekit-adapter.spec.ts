@@ -660,6 +660,33 @@ describe('when generating credentials', () => {
       expect(accessTokenToJwtSpy).toHaveBeenCalled()
     })
 
+    it('should sign a subscribe-only grant without any source or data publishing permissions', async () => {
+      accessTokenToJwtSpy.mockRestore()
+      const { token } = await livekitComponent.generateCredentials(
+        identity,
+        'cast-view:place:access',
+        {
+          cast: [],
+          canPublish: false,
+          canSubscribe: true,
+          canPublishData: false,
+          canUpdateOwnMetadata: false,
+          hidden: true
+        },
+        false
+      )
+      const { video } = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString())
+      expect(video).toMatchObject({
+        room: 'cast-view:place:access',
+        canPublish: false,
+        canSubscribe: true,
+        canPublishData: false,
+        canUpdateOwnMetadata: false,
+        hidden: true
+      })
+      expect(video.canPublishSources).toBeUndefined()
+    })
+
     it('should give tokens the five-minute default lifetime', async () => {
       accessTokenToJwtSpy.mockRestore()
 
@@ -1716,5 +1743,26 @@ describe('when listing deployment rooms for world moderation', () => {
       'world-prod-scene-room-name.eth-bafkreia',
       'world-prod-scene-room-NAME.ETH-bafkreib'
     ])
+  })
+})
+
+describe('when inspecting Cast broadcasts', () => {
+  it('should return only isolated audience rooms', async () => {
+    listRoomsSpy.mockResolvedValue([new Room({ name: 'cast-view:a:b' }), new Room({ name: 'scene:main:b' })])
+    await expect(livekitComponent.listBroadcastRooms()).resolves.toEqual(['cast-view:a:b'])
+  })
+  it('should exclude audience rooms from scene metadata', () => {
+    expect(livekitComponent.getRoomMetadataFromRoomName('cast-view:a:b')).toEqual({ roomType: RoomType.UNKNOWN })
+  })
+  it('should match the ingress ID and source room together', async () => {
+    listIngressSpy.mockResolvedValue([
+      { ingressId: 'other', roomName: 'source', participantIdentity: 'wrong' },
+      { ingressId: 'id', roomName: 'other', participantIdentity: 'wrong' },
+      { ingressId: 'id', roomName: 'source', participantIdentity: 'obs' }
+    ])
+    await expect(livekitComponent.getBroadcastIngress('id', 'source')).resolves.toBe('obs')
+    await expect(livekitComponent.getBroadcastIngress('id', 'unrelated')).resolves.toBeUndefined()
+    await expect(livekitComponent.getBroadcastIngress('', 'source')).resolves.toBeUndefined()
+    expect(listIngressSpy).toHaveBeenCalledTimes(2)
   })
 })

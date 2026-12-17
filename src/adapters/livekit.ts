@@ -133,14 +133,15 @@ export async function createLivekitComponent(
       ttl: options?.ttlSeconds ?? DEFAULT_TOKEN_TTL_SECONDS
     })
 
-    const canPublishSources = allSources ? undefined : [TrackSource.MICROPHONE]
+    const canPublishSources = allSources || permissions.canPublish === false ? undefined : [TrackSource.MICROPHONE]
     token.addGrant({
       roomJoin: true,
       room: roomId,
       roomList: false,
       canPublish: permissions.canPublish ?? true,
       canSubscribe: permissions.canSubscribe ?? true,
-      canPublishData: true,
+      canPublishData: permissions.canPublishData ?? true,
+      hidden: permissions.hidden,
       canUpdateOwnMetadata: permissions.canUpdateOwnMetadata ?? true,
       canPublishSources
     })
@@ -272,6 +273,7 @@ export async function createLivekitComponent(
   }
 
   function getRoomMetadataFromRoomName(roomName: string): RoomMetadata {
+    if (roomName.startsWith('cast-view:')) return { roomType: RoomType.UNKNOWN }
     // Island room: island-{islandName}. Checked first, ahead of the scene and world
     // branches, because legacy or custom configurations may still set empty prefixes —
     // `roomName.startsWith('')` is always true, so an empty SCENE_ROOM_PREFIX would
@@ -581,10 +583,11 @@ export async function createLivekitComponent(
     }
   }
 
-  async function listRoomParticipants(roomName: string): Promise<ParticipantInfo[]> {
+  async function listRoomParticipants(roomName: string, strict = false): Promise<ParticipantInfo[]> {
     try {
-      return await roomClient.listParticipants(roomName)
+      return await (strict ? moderationRoomClient : roomClient).listParticipants(roomName)
     } catch (error) {
+      if (strict) throw error
       logger.warn(
         `Error listing participants for room ${roomName}: ${isErrorWithMessage(error) ? error.message : 'Unknown error'}`
       )
@@ -730,6 +733,16 @@ export async function createLivekitComponent(
 
   return {
     buildConnectionUrl,
+    async getBroadcastIngress(id, room) {
+      if (!id) return undefined
+      const records = await ingressStateClient.listIngress({ ingressId: id })
+      return records.find((record) => record.ingressId === id && record.roomName === room)?.participantIdentity
+    },
+    async listBroadcastRooms() {
+      return (await moderationRoomClient.listRooms())
+        .filter((room) => room.name.startsWith('cast-view:'))
+        .map((room) => room.name)
+    },
     deleteRoom,
     isLocalPreview,
     isPreviewRealmName,

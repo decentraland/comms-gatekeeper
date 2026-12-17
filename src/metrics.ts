@@ -6,6 +6,12 @@ import { IMetricsComponent } from '@well-known-components/interfaces'
 export const metricDeclarations = {
   ...getDefaultHttpMetrics(),
   ...logsMetricsDeclarations,
+  dcl_cast_relays_active: { help: 'Cast relay processes running on this task', type: IMetricsComponent.GaugeType },
+  dcl_cast_relay_spawns_total: { help: 'Cast relay spawn attempts', type: IMetricsComponent.CounterType },
+  dcl_cast_relay_exits_total: {
+    help: 'Cast relay exits including spawn failures',
+    type: IMetricsComponent.CounterType
+  },
   dcl_gatekeeper_cluster_cleanup_capacity_total: {
     help: 'Room cleanup dispatches deferred because the bounded process receipt cache could not admit work',
     type: IMetricsComponent.CounterType

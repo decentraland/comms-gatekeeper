@@ -1,3 +1,5 @@
+import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
+import { createDenyListMockedComponent } from '../../mocks/denylist-mock'
 import { createCastComponent } from '../../../src/logic/cast/cast'
 import { ICastComponent } from '../../../src/logic/cast/types'
 import { NoActiveStreamError, ExpiredStreamAccessError } from '../../../src/logic/cast/errors'
@@ -16,6 +18,8 @@ import { PlaceAttributes } from '../../../src/types/places.type'
 const WATCHER_ADDRESS = '0xwatcher00000000000000000000000000000abc'
 
 describe('when generating watcher credentials by location', () => {
+  let worlds: ReturnType<typeof createWorldsMockedComponent>
+  let denyList: ReturnType<typeof createDenyListMockedComponent>
   let castComponent: ICastComponent
   let mockLivekit: ReturnType<typeof createLivekitMockedComponent>
   let mockLogs: ReturnType<typeof createLoggerMockedComponent>
@@ -96,7 +100,11 @@ describe('when generating watcher credentials by location', () => {
 
     mockUserModeration = createUserModerationMockedComponent()
 
+    worlds = createWorldsMockedComponent()
+    denyList = createDenyListMockedComponent()
     castComponent = createCastComponent({
+      worlds,
+      denyList,
       livekit: mockLivekit,
       logs: mockLogs,
       sceneStreamAccessManager: mockSceneStreamAccessManager,
@@ -129,6 +137,23 @@ describe('when generating watcher credentials by location', () => {
 
       mockPlaces.getWorldScenePlace.mockResolvedValue(mockWorldPlace)
       mockSceneStreamAccessManager.getLatestAccessByPlaceId.mockResolvedValue(worldStreamAccess)
+    })
+
+    it('should reject private worlds before looking up a stream, even for the owner', async () => {
+      worlds.isWorldPublic.mockResolvedValueOnce(false)
+      await expect(
+        castComponent.generateWatcherCredentialsByLocation(worldLocation, identity, '0xowner123')
+      ).rejects.toThrow(ForbiddenError)
+      expect(mockSceneStreamAccessManager.getLatestAccessByPlaceId).not.toHaveBeenCalled()
+      expect(mockLivekit.generateCredentials).not.toHaveBeenCalled()
+    })
+
+    it('should reject denylisted wallets', async () => {
+      denyList.isDenylisted.mockResolvedValueOnce(true)
+      await expect(
+        castComponent.generateWatcherCredentialsByLocation(worldLocation, identity, WATCHER_ADDRESS)
+      ).rejects.toThrow(ForbiddenError)
+      expect(mockLivekit.generateCredentials).not.toHaveBeenCalled()
     })
 
     it('should look up the world by name and stream access by place id', async () => {
@@ -258,8 +283,9 @@ describe('when generating watcher credentials by location', () => {
 
       expect(result.url).toBe('wss://test-livekit-url')
       expect(result.token).toBe('test-token')
-      expect(result.roomId).toBe('scene-test-realm:bafkreiscene123')
-      expect(result.identity).toMatch(/^watch:scene-test-realm:bafkreiscene123:[0-9a-f-]+$/)
+      expect(result.isolated).toBe(true)
+      expect(result.roomId).toBe('cast-view:place-123:access-123')
+      expect(result.identity).toBe(WATCHER_ADDRESS)
     })
 
     it('should not let the watcher update its own metadata', async () => {
@@ -274,9 +300,11 @@ describe('when generating watcher credentials by location', () => {
 
       expect(mockLivekit.generateCredentials).toHaveBeenCalledWith(
         expect.any(String),
-        'scene-test-realm:bafkreiscene123',
+        'cast-view:place-123:access-123',
         expect.objectContaining({
           canPublish: false,
+          canPublishData: false,
+          hidden: true,
           canSubscribe: true,
           cast: []
         }),

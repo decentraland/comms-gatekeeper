@@ -1,3 +1,4 @@
+import { createMockedWorldPlace } from '../../mocks/places-mock'
 import { test } from '../../components'
 import { makeRequest, admin } from '../../utils'
 
@@ -12,6 +13,28 @@ test('POST /cast/watcher-token platform ban enforcement', ({ components, spyComp
   afterEach(async () => {
     await components.database.query('DELETE FROM user_bans')
     await components.database.query('DELETE FROM player_connection_info')
+  })
+
+  describe('when a private World owner requests a watcher token', () => {
+    beforeEach(() => {
+      spyComponents.denyList.isDenylisted.mockResolvedValue(false)
+      spyComponents.places.getWorldScenePlace.mockResolvedValue(
+        createMockedWorldPlace({ owner: watcherAddress, world_name: 'private.eth' })
+      )
+      spyComponents.worlds.isWorldPublic.mockResolvedValue(false)
+    })
+
+    it('should return 403 without issuing LiveKit credentials', async () => {
+      const response = await makeRequest(components.localFetch, '/cast/watcher-token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        metadata: { signer: 'dcl:explorer' },
+        body: JSON.stringify({ location: 'private.eth', identity: 'viewer' })
+      })
+      expect(response.status).toBe(403)
+      expect(spyComponents.worlds.isWorldPublic).toHaveBeenCalledWith('private.eth')
+      expect(spyComponents.livekit.generateCredentials).not.toHaveBeenCalled()
+    })
   })
 
   describe('when the watcher has an active platform ban', () => {

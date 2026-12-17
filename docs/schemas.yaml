@@ -525,7 +525,11 @@ components:
         - token
         - roomId
         - identity
+        - isolated
       properties:
+        isolated:
+          type: boolean
+          description: 'The audience receives only broadcast media. Chat and participant counts are unavailable.'
         url:
           type: string
           description: 'LiveKit connection URL'
@@ -537,7 +541,7 @@ components:
           description: 'LiveKit room ID'
         identity:
           type: string
-          description: 'Unique internal identity for the watcher'
+          description: 'Authenticated wallet address, hidden from other watchers'
         placeName:
           type: string
           description: 'Name of the place being watched'

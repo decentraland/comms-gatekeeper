@@ -57,6 +57,28 @@ describe('worlds adapter', () => {
     })
   })
 
+  describe('when checking public Cast visibility', () => {
+    it.each(['allow-list', 'nft-ownership', 'shared-secret', 'unknown'])(
+      'should refuse %s after a public read',
+      async (type) => {
+        mockFetch.fetch
+          .mockResolvedValueOnce(
+            Response.json({ owner_included: false, permissions: { access: { type: 'unrestricted' } } })
+          )
+          .mockResolvedValueOnce(
+            Response.json({ owner_included: false, permissions: { access: { type, wallets: ['member'] } } })
+          )
+        await expect(worldsComponent.isWorldPublic('name.eth')).resolves.toBe(true)
+        await expect(worldsComponent.isWorldPublic('name.eth')).resolves.toBe(false)
+        expect(mockFetch.fetch).toHaveBeenCalledTimes(2)
+      }
+    )
+    it('should fail closed if visibility is unavailable', async () => {
+      mockFetch.fetch.mockResolvedValueOnce(new Response('', { status: 503 }))
+      await expect(worldsComponent.isWorldPublic('name.eth')).rejects.toThrow(ServiceUnavailableError)
+    })
+  })
+
   describe('when an ordinary permission read overlaps fresh ownership checks', () => {
     let release: (value: Response) => void
     let pending: Promise<boolean>

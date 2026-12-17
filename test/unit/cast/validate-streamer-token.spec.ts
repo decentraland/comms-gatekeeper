@@ -1,3 +1,5 @@
+import { createWorldsMockedComponent } from '../../mocks/worlds-mock'
+import { createDenyListMockedComponent } from '../../mocks/denylist-mock'
 import { createCastComponent } from '../../../src/logic/cast/cast'
 import { ICastComponent } from '../../../src/logic/cast/types'
 import { InvalidStreamingKeyError, ExpiredStreamingKeyError } from '../../../src/logic/cast/errors'
@@ -76,6 +78,8 @@ describe('when validating a streamer token', () => {
     })
 
     castComponent = createCastComponent({
+      worlds: createWorldsMockedComponent(),
+      denyList: createDenyListMockedComponent(),
       livekit: mockLivekit,
       logs: mockLogs,
       sceneStreamAccessManager: mockSceneStreamAccessManager,
@@ -137,7 +141,7 @@ describe('when validating a streamer token', () => {
       expect(result.url).toBe('wss://test-livekit-url')
       expect(result.token).toBe('test-token')
       expect(result.roomId).toBe('scene-test-realm:bafkreiscene123')
-      expect(result.identity).toMatch(/^stream:world-place-123:[0-9a-f-]+$/)
+      expect(result.identity).toMatch(/^stream:access-123:[0-9a-f-]+$/)
     })
   })
 

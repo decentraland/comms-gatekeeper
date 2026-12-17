@@ -20,5 +20,10 @@ export function isRoomEventValid(webhookEvent: WebhookEvent): webhookEvent is We
   room: NonNullable<WebhookEvent['room']>
   participant: NonNullable<WebhookEvent['participant']>
 } {
-  return !!webhookEvent.room?.name && !!webhookEvent.participant?.identity
+  return (
+    !!webhookEvent.room?.name &&
+    !!webhookEvent.participant?.identity &&
+    !webhookEvent.room.name.startsWith('cast-view:') &&
+    !webhookEvent.participant.identity.startsWith('cast-reader:')
+  )
 }

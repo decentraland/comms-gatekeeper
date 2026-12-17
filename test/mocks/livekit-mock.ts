@@ -17,6 +17,8 @@ export const createLivekitMockedComponent = (
       if (!realmName) return false
       return ['localpreview', 'preview'].includes(realmName.toLowerCase())
     }),
+    getBroadcastIngress: jest.fn(),
+    listBroadcastRooms: jest.fn().mockResolvedValue([]),
     deleteRoom: jest.fn(),
     buildConnectionUrl: jest.fn(),
     generateCredentials: jest.fn(),
