@@ -216,14 +216,47 @@ describe('when reconciling a Cast audience', () => {
     expect(write).toHaveBeenLastCalledWith('renew\n')
     expect(kill).not.toHaveBeenCalled()
   })
-  it('should keep approved viewers connected when another check and removal fail', async () => {
+  it('should withhold renewal during a lookup outage and recover without revoking the viewer', async () => {
+    await jest.advanceTimersByTimeAsync(5000)
+    accessGate.getAccessState.mockRejectedValueOnce(new Error('timeout'))
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(write).toHaveBeenCalledTimes(1)
+    expect(livekit.removeParticipant).not.toHaveBeenCalled()
+    expect(kill).not.toHaveBeenCalled()
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(write).toHaveBeenLastCalledWith('renew\n')
+    expect(spawn).toHaveBeenCalledTimes(1)
+  })
+
+  it('should not start a relay when no viewer could be verified', async () => {
+    accessGate.getAccessState.mockRejectedValueOnce(new Error('timeout'))
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(livekit.removeParticipant).not.toHaveBeenCalled()
+    expect(spawn).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    { isBanned: true, isDenylisted: false },
+    { isBanned: false, isDenylisted: true }
+  ])('should revoke the only viewer and stop immediately on confirmed denial %j', async (state) => {
+    await jest.advanceTimersByTimeAsync(5000)
+    accessGate.getAccessState.mockResolvedValueOnce(state)
+    await jest.advanceTimersByTimeAsync(5000)
+    expect(livekit.removeParticipant).toHaveBeenCalledWith(room, wallet, expect.any(Date))
+    expect(kill).toHaveBeenCalledTimes(1)
+  })
+
+  it('should keep approved viewers connected when another lookup and a denied viewer removal fail', async () => {
     livekit.listRoomParticipants.mockResolvedValueOnce([
       new ParticipantInfo({ identity: wallet }),
-      new ParticipantInfo({ identity: '0x' + '2'.repeat(40) })
+      new ParticipantInfo({ identity: '0x' + '2'.repeat(40) }),
+      new ParticipantInfo({ identity: '0x' + '3'.repeat(40) })
     ])
+    sceneBanManager.listBannedAddresses.mockResolvedValueOnce([wallet])
     accessGate.getAccessState.mockRejectedValueOnce(new Error('timeout'))
     livekit.removeParticipant.mockRejectedValueOnce(new Error('not_found'))
     await jest.advanceTimersByTimeAsync(5000)
+    expect(livekit.removeParticipant).toHaveBeenCalledTimes(1)
     expect(livekit.removeParticipant).toHaveBeenCalledWith(room, wallet, expect.any(Date))
     expect(spawn).toHaveBeenCalledTimes(1)
   })

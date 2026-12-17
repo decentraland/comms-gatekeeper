@@ -50,19 +50,25 @@ export function createCastRelay({
     if (timer) await livekit.deleteRoom(room)
   }
 
-  async function verifyViewer(room: string, identity: string, sid: string, banned: Set<string>) {
-    if (!timer) return false
+  async function verifyViewer(
+    room: string,
+    identity: string,
+    sid: string,
+    banned: Set<string>
+  ): Promise<'approved' | 'denied' | 'unavailable'> {
+    if (!timer) return 'unavailable'
     const key = identity + ':' + sid
     if (!banned.has(identity.toLowerCase())) {
-      if (sid && checked.has(key)) return true
+      if (sid && checked.has(key)) return 'approved'
       try {
         const { isBanned, isDenylisted } = await accessGate.getAccessState({ address: identity })
         if (!isBanned && !isDenylisted) {
           if (sid) checked.set(key, true)
-          return true
+          return 'approved'
         }
       } catch {
         logger.warn('Cast viewer verification failed', { room })
+        return 'unavailable'
       }
     }
     checked.delete(key)
@@ -73,7 +79,7 @@ export function createCastRelay({
         logger.warn('Cast viewer removal failed', { room })
       }
     }
-    return false
+    return 'denied'
   }
 
   function close(room: string) {
@@ -135,11 +141,17 @@ export function createCastRelay({
     const banned = new Set(await sceneBanManager.listBannedAddresses(placeId))
     // Bound outstanding moderation reads per room. A failed viewer cannot abort another room.
     let approved = false
+    let unavailable = false
     for (let i = 0; i < viewers.length && timer; i += 8) {
       const batch = await Promise.all(viewers.slice(i, i + 8).map((p) => verifyViewer(room, p.identity, p.sid, banned)))
-      approved ||= batch.some(Boolean)
+      approved ||= batch.includes('approved')
+      unavailable ||= batch.includes('unavailable')
     }
-    if (!approved) return close(room)
+    // Let the watchdog cover temporary outages. Only confirmed denials warrant immediate shutdown.
+    if (!approved) {
+      if (!unavailable) close(room)
+      return
+    }
     if (!timer || Date.now() - started >= interval || workers.get(room) !== worker) return
     if (worker) {
       worker.stdin?.write('renew\n')

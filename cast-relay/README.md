@@ -13,6 +13,11 @@ private closes the audience room on the next successful check. Visibility change
 therefore subject to polling and network delay. The process exits after 15 seconds without
 renewal or immediately when the parent closes its input.
 
+Confirmed bans and deny-list matches trigger removal and token revocation. A failed lookup
+leaves the viewer connected without counting them toward renewal. If another viewer passes,
+the room continues streaming. If nobody passes during an outage, the supervisor withholds
+renewal and the 15-second watchdog stops the relay unless verification recovers.
+
 The supervisor provides two narrowly scoped JWTs over stdin. The source connection can only
 subscribe. The output connection publishes media and updates its own heartbeat attribute. The relay accepts browser streamers
 and presentation bots with identities minted for the active access ID, plus the exact LiveKit
@@ -44,7 +49,10 @@ publisher with a recent heartbeat and can replace it after 15 seconds of silence
    account for previously issued scene JWTs until they expire. Browser streamers and bots
    connected before the update must refresh credentials and reconnect for relay eligibility.
 4. Verify public playback, OBS, reconnection, access revocation, and private-World refusal in
-   staging. When rolling back, keep the watcher endpoint disabled if the old version would
+   staging. Under concurrent load, measure the signaling traffic from five-second heartbeat
+   updates to hidden viewers. Simulate LiveKit failover and measure playback recovery with
+   the 30-second retry delay on the affected replica.
+5. When rolling back, keep the watcher endpoint disabled if the old version would
    restore scene-room credentials.
 
 ## Local checks
