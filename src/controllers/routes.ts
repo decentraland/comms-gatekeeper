@@ -8,6 +8,7 @@ import {
 import { CANONICAL_METADATA_KEYS } from '../logic/utils'
 import { GlobalContext } from '../types'
 import { errorHandler } from './handlers/error-handler'
+import { rejectExplorerHandshakeIntent } from './reject-handshake-intent'
 import { pingHandler } from './handlers/ping-handler'
 import { statusHandler } from './handlers/status-handler'
 import { commsSceneHandler } from './handlers/comms-scene-handler'
@@ -246,6 +247,7 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
   router.post(
     '/cast/watcher-token',
     authWatcher,
+    rejectExplorerHandshakeIntent(),
     schemaValidator.withSchemaValidatorMiddleware(WatcherTokenRequestSchema),
     watcherTokenHandler
   )
@@ -267,6 +269,7 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
   router.post(
     '/users/:address/bans',
     signedFetch,
+    rejectExplorerHandshakeIntent(),
     moderatorWrite,
     schemaValidator.withSchemaValidatorMiddleware(BanPlayerSchema),
     banPlayerHandler
@@ -276,6 +279,7 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
   router.post(
     '/users/:address/warnings',
     signedFetch,
+    rejectExplorerHandshakeIntent(),
     moderatorWrite,
     schemaValidator.withSchemaValidatorMiddleware(WarnPlayerSchema),
     warnPlayerHandler
