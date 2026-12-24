@@ -26,6 +26,7 @@ test('Cast: watcher-token refuses a comms-handshake signature', function ({ comp
 
   it('still mints a token for the legitimate cast client (no intent)', async () => {
     spyComponents.cast.generateWatcherCredentialsByLocation.mockResolvedValue({
+      isolated: true,
       url: 'wss://livekit.example.com',
       token: 'mock-watcher-jwt-token',
       roomId: 'scene:fenrir:bafytest123',
