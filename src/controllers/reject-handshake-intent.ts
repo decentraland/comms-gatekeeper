@@ -22,6 +22,11 @@ const intentIsNotCommsHandshake = rejectCanonicalField('intent', EXPLORER_COMMS_
  * ambient intent touches no legitimate caller. Placed after the signed-fetch middleware, which has
  * verified the signature and bound the metadata into `verification.authMetadata`.
  *
+ * Sits on every moderation route reached through `signedFetch`, regardless of HTTP method: the
+ * payload binds method and path, so a replay can reach any method the explorer can be made to sign,
+ * and guarding only the POST routes would leave the signed DELETE (lift ban) and the moderation
+ * reads resting on the client never signing those.
+ *
  * @returns Middleware to place immediately after the signed-fetch middleware on a protected route.
  */
 export function rejectExplorerHandshakeIntent(): (

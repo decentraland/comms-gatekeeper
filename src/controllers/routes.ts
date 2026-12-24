@@ -274,7 +274,7 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
     schemaValidator.withSchemaValidatorMiddleware(BanPlayerSchema),
     banPlayerHandler
   )
-  router.delete('/users/:address/bans', signedFetch, moderatorWrite, liftBanHandler)
+  router.delete('/users/:address/bans', signedFetch, rejectExplorerHandshakeIntent(), moderatorWrite, liftBanHandler)
   router.get('/users/:address/bans', banStatusHandler)
   router.post(
     '/users/:address/warnings',
@@ -284,8 +284,14 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
     schemaValidator.withSchemaValidatorMiddleware(WarnPlayerSchema),
     warnPlayerHandler
   )
-  router.get('/users/:address/warnings', signedFetch, moderatorRead, getWarningsHandler)
-  router.get('/bans', signedFetch, moderatorRead, listBansHandler)
+  router.get(
+    '/users/:address/warnings',
+    signedFetch,
+    rejectExplorerHandshakeIntent(),
+    moderatorRead,
+    getWarningsHandler
+  )
+  router.get('/bans', signedFetch, rejectExplorerHandshakeIntent(), moderatorRead, listBansHandler)
 
   router.post(
     '/cast/presentation-bot-token',
