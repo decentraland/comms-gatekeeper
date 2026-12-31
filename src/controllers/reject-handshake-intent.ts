@@ -16,16 +16,17 @@ const intentIsNotCommsHandshake = rejectCanonicalField('intent', EXPLORER_COMMS_
  *
  * The explorer signs `intent: dcl:explorer:comms-handshake` on every realm connect, without user
  * confirmation. This service's comms-handshake routes (the scene / server adapters) legitimately
- * receive that intent and must NOT compose this. The routes that do — watcher-token and user
- * moderation — are called with a bare `signer` and no `intent` (the cast client signs
- * `{signer: dcl:explorer}`, the moderation tooling signs empty metadata), so refusing this one
- * ambient intent touches no legitimate caller. Placed after the signed-fetch middleware, which has
- * verified the signature and bound the metadata into `verification.authMetadata`.
+ * receive that intent and must NOT compose this. The routes that do — watcher-token, user
+ * moderation and the private-messages token — are called with a bare `signer` and no `intent` (the
+ * cast and private-messages clients sign `{signer: dcl:explorer}`, the moderation tooling signs
+ * empty metadata), so refusing this one ambient intent touches no legitimate caller. Placed after
+ * the auth middleware, which has verified the signature and bound the metadata into
+ * `verification.authMetadata`.
  *
- * Sits on every moderation route reached through `signedFetch`, regardless of HTTP method: the
- * payload binds method and path, so a replay can reach any method the explorer can be made to sign,
- * and guarding only the POST routes would leave the signed DELETE (lift ban) and the moderation
- * reads resting on the client never signing those.
+ * Sits on every route whose signer gate accepts the `dcl:explorer` signer, regardless of HTTP
+ * method: the payload binds method and path, so guarding only the POST routes would leave the signed
+ * DELETE (lift ban), the moderation reads and the private-messages token read resting on the client
+ * never sending those.
  *
  * @returns Middleware to place immediately after the signed-fetch middleware on a protected route.
  */
