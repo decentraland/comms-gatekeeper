@@ -180,7 +180,7 @@ export async function setupRouter({ components }: GlobalContext): Promise<Router
   router.post('/livekit-webhook', livekitWebhookHandler)
 
   // Private messages routes
-  router.get('/private-messages/token', authExplorer, getPrivateMessagesTokenHandler)
+  router.get('/private-messages/token', authExplorer, rejectExplorerHandshakeIntent(), getPrivateMessagesTokenHandler)
   router.patch('/users/:address/private-messages-privacy', tokenAuthMiddleware, patchUserPrivateMessagesPrivacyHandler)
 
   // Private voice chat routes
